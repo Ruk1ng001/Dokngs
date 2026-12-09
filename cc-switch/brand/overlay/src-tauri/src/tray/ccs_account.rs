@@ -60,13 +60,14 @@ mod tests {
 
     #[test]
     fn upstream_menu_builder_includes_account_entry() {
-        let menu = super::super::build_menu_model(
+        let mut menu = super::super::build_menu_model(
             &super::super::TrayTexts::from_language("en"),
             &super::super::MenuStatus::default(),
             &[],
             false,
             chrono::Local::now(),
         );
+        extend_menu(&mut menu, "en");
         let main = menu
             .iter()
             .position(|entry| matches!(entry, TrayEntry::Item { id, .. } if id == "show_main"))

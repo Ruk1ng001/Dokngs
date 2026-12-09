@@ -25,10 +25,10 @@
 #   非 0  网络不可达 / 无匹配 tag / 目标 tag 不存在 / 切换后校验失败（已回滚）
 #
 # 不变式：上游源码零手改。本脚本只切 submodule tag + 刷新基线 + 暂存 gitlink，不提交，
-#         不改 infinite-canvas/ 内任何文件。定制走 brand/canvas-patches/（见 apply-canvas-patches.sh）。
+#         不改 infinite-canvas/ 内任何文件。定制走外部 Vite 包装 brand/canvas/（见 apply-brand.py --check-canvas）。
 #
 # 注意：升级后务必重放画布补丁并验证构建——
-#   scripts/apply-canvas-patches.sh --check   # 补丁能否干净重放
+#   scripts/apply-patches.sh --check-canvas   # 校验外部画布挂载锚点
 #   （构建验证：cd infinite-canvas/web && bun install && bun run build，见 open-code-release.yml 的 upgrade-canvas job）
 #   构建期 vite.config.ts 读 infinite-canvas/VERSION 与 infinite-canvas/CHANGELOG.md（readFileSync 无
 #   try/catch），切 tag 后这两文件随上游一起在位，勿单独删。
@@ -110,7 +110,7 @@ main() {
   orig_head="$(git -C "$SRC_DIR" rev-parse HEAD 2>/dev/null || echo "$orig_sha")"
 
   if [ -n "$(git -C "$SRC_DIR" status --porcelain 2>/dev/null)" ]; then
-    err "infinite-canvas/ 有未提交的改动，拒绝切换 tag（改动应导出到 brand/canvas-patches/）。"
+    err "infinite-canvas/ 有未提交的改动，拒绝切换 tag（定制应在外部 brand/canvas/ 完成）。"
     git -C "$SRC_DIR" status --short >&2
     exit 1
   fi
@@ -185,13 +185,13 @@ main() {
 
   # —— 7. 立即验证画布补丁在新基线上可 strict 重放（与 CI/发布同判据，临时 worktree、零副作用）——
   # 不通过时**不回滚基线**：以非 0 退出给出明确信号，避免「升级后要等 CI 才发现补丁冲突」。
-  log "验证画布补丁在新基线上的 strict 重放（apply-canvas-patches.sh --check）…"
-  if "$SCRIPT_DIR/apply-canvas-patches.sh" --check; then
+  log "验证外部画布包装锚点在新基线上的兼容性（apply-patches.sh --check-canvas）…"
+  if "$SCRIPT_DIR/apply-patches.sh" --check-canvas; then
     log "画布补丁在 ${target_tag} 上 strict 重放零冲突。"
     log "确认无误后提交：git commit brand/CANVAS_BASE_TAG brand/CANVAS_BASE_SHA infinite-canvas"
   else
     err "画布补丁在新基线 ${target_tag} 上无法干净重放（基线已更新、未回滚）。请先 rebase 画布补丁："
-    err "  scripts/rebase-patches.sh --target canvas plan ${target_tag}"
+    err "  请检查 brand/canvas/vite.config.ts 与 scripts/apply-brand.py 的画布锚点。"
     exit 1
   fi
 }

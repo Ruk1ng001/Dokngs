@@ -1,5 +1,6 @@
 import path from "node:path"
 import { readFileSync } from "node:fs"
+import { copyFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 
 import type { Configuration } from "electron-builder"
@@ -97,7 +98,18 @@ const config: Configuration = {
   ...(electronChecksums ? { electronDownload: { force: false, checksums: electronChecksums } } : {}),
   appId: brandedAppId,
   productName: brandedProductName,
+  protocols: {
+    name: brandedProductName,
+    schemes: ["opencode", "dokng"],
+  },
   publish: brandedPublish,
+  afterPack: async (context) => {
+    await base.afterPack?.(context)
+    if (context.electronPlatformName === "darwin") {
+      const resources = context.packager.getResourcesDir(context.appOutDir)
+      await copyFile(path.join(iconsDir, "icon.icns"), path.join(resources, "icon.icns"))
+    }
+  },
   // 产物文件名：上游写死 "opencode-desktop-${os}-${arch}.${ext}"（brand 层不改 submodule，
   // 故上游前缀原样带出）。这里覆盖为 brand.json 的 binName，保留上游的 ${os}-${arch}.${ext}
   // 结构（Linux 下 ${arch} 渲染为 x86_64）。latest*.yml 内引用的产物名同步随之更新。
@@ -125,6 +137,7 @@ const config: Configuration = {
   },
   dmg: {
     ...base.dmg,
+    icon: path.join(iconsDir, "icon.icns"),
     // 上游 dmg.sign=true；无凭据时关掉，否则 dmg 签名步骤失败。
     ...(unsigned ? { sign: false } : {}),
   },

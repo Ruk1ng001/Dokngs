@@ -46,6 +46,8 @@ OpenCode 三份平台清单版本一致；两个产品更新清单引用的 9 �
 - 基线推进至 v4.0.32，源码 SHA 为 `93d2381c8730aaf0078d44cd9c060dfa8133f859`。
 - 首轮云端验证进一步发现 v4.0.32 删除了上游 `ui/card`，账户 `KeyCard` 仍在引用。
   已用账户页面内部的两层 `div` 保留原布局和样式，消除对被删除包装组件的依赖。
+- 验证期间上游再发 v4.0.33。新补丁无需调整便通过完整自动升级，最终基线为 v4.0.33 /
+  `86e23b6331b9ce2cee314d1ebb5b186da0de645a`，实际验证了后续版本兼容及 main/tag 原子推送。
 
 ### OpenCode 标题栏
 
@@ -91,7 +93,14 @@ OpenCode 三份平台清单版本一致；两个产品更新清单引用的 9 �
 - [CC Switch 三平台验证](https://github.com/Ruk1ng001/Dokngs/actions/runs/43791095827)：
   Windows x64、Linux x64、macOS universal 均构建和暂存上传成功。
 - OpenCode 全工作区 lint、类型检查、新增 GUI 插件专项检查通过；
-  [四平台验证](https://github.com/Ruk1ng001/Dokngs/actions/runs/43791632463)的最终结果待运行结束补充。
+  [四平台验证](https://github.com/Ruk1ng001/Dokngs/actions/runs/43791632463)全部成功。
+  Windows 首次仅暂存上传失败，单独重跑该平台成功，未重跑其余三个已完成平台。
+- [OpenCode 发布](https://github.com/Ruk1ng001/Dokngs/actions/runs/43794710348)复用上述同一批产物成功，
+  线上为 `2.3.0-dokng.2`。三个平台更新清单版本一致，六个安装包 URL 均为 HTTP 200，
+  响应长度与清单记录一致。
+- [CC Switch v4.0.33 自动升级](https://github.com/Ruk1ng001/Dokngs/actions/runs/43793655822)全绿：
+  strict 重放、TypeScript、Rust、4 项托盘测试均通过；main 和 `v4.0.33-ccs.1` 原子推送成功。
+  已被新版替代的 v4.0.32 正式构建在发布前取消，最终跟踪 v4.0.33 的发布结果。
 
 升级仍可能因上游删除接口、重构 IPC、编译器变化或外部下载故障而中止，无法保证永不失败。
 此时应维持「验证失败不发布」的行为，不能自动放宽为三方合并或跳过编译。

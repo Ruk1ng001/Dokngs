@@ -1,0 +1,1074 @@
+/* [cx] 账户工作台：完全复用 OpenCode v2 语义 token，不引入品牌外配色。
+   上游 v2 的 @opencode/ui 导出表只放出了 ./button.css 与 ./text-input.css，icon-button /
+   tooltip 的 css 没有对外路径（v1 的 "./v2/*.css" 通配导出已删）。但这几个组件的 tsx 自己
+   就 import 了同目录 css，本文件也没有需要压在它们之后的覆盖规则（下方唯一碰上游选择器的
+   [data-component="button-v2"]{flex:1} 带 1 类 + 2 属性，specificity 高于 button.css 里的
+   任何规则，不依赖 @import 顺序），所以这里直接删掉四条 @import，不改写成 v2 路径。
+   注：v2 组件名去了 V2 后缀，但渲染出的 data-component 仍是 *-v2（button-v2 / tag /
+   dialog-v2 等），下方选择器无需跟着改。 */
+
+/* [cx] 账户弹窗固定高度；三个区域（账户头 / 用量总览 / Keys）打开即定位，
+   仅 Keys 列表在内部滚动，key 增多不会向上挤压覆盖上方区域。 */
+[data-slot="dialog-content"].cx-account-dialog {
+  overflow: hidden;
+}
+
+[data-slot="dialog-content"] [data-slot="dialog-body"].cx-account-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 24px 24px;
+  overflow: hidden;
+}
+
+.cx-account-body [data-slot="cx-dashboard"] {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cx-account-body [data-slot="cx-dashboard-head"] {
+  display: flex;
+  min-width: 0;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 16px 20px;
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-02);
+  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-muted);
+}
+
+.cx-account-body [data-slot="cx-account-head"] {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+}
+
+.cx-account-body [data-slot="cx-account-avatar"],
+.cx-account-body [data-slot="cx-account-avatar-fallback"] {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border: 0.5px solid var(--v2-border-border-base);
+  border-radius: 8px;
+}
+
+.cx-account-body [data-slot="cx-account-avatar"] {
+  object-fit: cover;
+}
+
+.cx-account-body [data-slot="cx-account-avatar-fallback"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-muted);
+  font-size: 15px;
+  font-weight: 640;
+}
+
+.cx-account-body [data-slot="cx-account-avatar-fallback"][data-error] {
+  background: var(--v2-state-bg-danger);
+  color: var(--v2-state-fg-danger);
+}
+
+.cx-account-body [data-slot="cx-account-copy"] {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cx-account-body [data-slot="cx-account-name"] {
+  overflow: hidden;
+  color: var(--v2-text-text-base);
+  font-size: 15px;
+  font-weight: 640;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-account-body [data-slot="cx-account-subtitle"] {
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  font-size: 11px;
+  font-weight: 440;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-account-body [data-slot="cx-connection-tag"] {
+  flex-shrink: 0;
+}
+
+.cx-account-body [data-slot="cx-dashboard-actions"] {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+/* [cx] 余额 + Token 融合总览：左侧环形额度图，右侧同一数据网格。 */
+.cx-account-body [data-slot="cx-summary"] {
+  display: grid;
+  min-width: 0;
+  flex-shrink: 0;
+  grid-template-columns: minmax(260px, 0.8fr) minmax(360px, 1.4fr);
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--v2-background-bg-layer-01);
+  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-muted);
+}
+
+.cx-account-body [data-slot="cx-usage-visual"] {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 18px;
+  padding: 18px 20px;
+  background: var(--v2-background-bg-layer-02);
+}
+
+.cx-account-body [data-slot="cx-usage-ring"] {
+  --cx-used: 0;
+  position: relative;
+  display: grid;
+  width: 96px;
+  height: 96px;
+  flex: 0 0 96px;
+  place-items: center;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--v2-background-bg-accent) calc(var(--cx-used) * 1%),
+    var(--v2-background-bg-layer-04) 0
+  );
+}
+
+.cx-account-body [data-slot="cx-usage-ring"]::after {
+  position: absolute;
+  inset: 8px;
+  border-radius: inherit;
+  background: var(--v2-background-bg-layer-02);
+  content: "";
+}
+
+.cx-account-body [data-slot="cx-usage-ring-inner"] {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.cx-account-body [data-slot="cx-usage-ring-inner"] > strong {
+  color: var(--v2-text-text-base);
+  font-size: 20px;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-account-body [data-slot="cx-usage-ring-inner"] > span,
+.cx-account-body [data-slot="cx-usage-copy"] > span,
+.cx-account-body [data-slot="cx-usage-copy"] > small {
+  color: var(--v2-text-text-muted);
+  font-size: 10px;
+}
+
+.cx-account-body [data-slot="cx-usage-copy"] {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cx-account-body [data-slot="cx-usage-copy"] > strong {
+  overflow: hidden;
+  color: var(--v2-text-text-base);
+  font-size: 24px;
+  font-weight: 640;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-account-body [data-slot="cx-overview-metrics"] {
+  min-width: 0;
+  padding: 16px 20px;
+}
+
+.cx-account-body [data-slot="cx-overview-head"] {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.cx-account-body [data-slot="cx-overview-head"] > span {
+  color: var(--v2-text-text-base);
+  font-size: 12px;
+  font-weight: 530;
+}
+
+.cx-account-body [data-slot="cx-overview-head"] > small {
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-account-body [data-slot="cx-overview-grid"] {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.cx-account-body [data-slot="cx-overview-item"] {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
+  padding: 3px 14px;
+  border-left: 0.5px solid var(--v2-border-border-base);
+}
+
+.cx-account-body [data-slot="cx-overview-item"]:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.cx-account-body [data-slot="cx-overview-item"] > span {
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-account-body [data-slot="cx-overview-item"] > strong {
+  overflow: hidden;
+  color: var(--v2-text-text-base);
+  font-size: 15px;
+  font-weight: 590;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-account-body [data-slot="cx-notice"] {
+  position: absolute;
+  z-index: 2;
+  right: 36px;
+  bottom: 34px;
+  max-width: 360px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--v2-border-border-base);
+  border-radius: 7px;
+  background: var(--v2-background-bg-layer-03);
+  box-shadow: var(--v2-elevation-overlay);
+  color: var(--v2-text-text-base);
+  font-size: 12px;
+  animation: cx-notice-in 160ms ease-out;
+}
+
+/* [cx] 失败类通知走危险色描边 + 文字色（不整块填红，浮层上过于刺眼），
+   与 key 卡片的 danger 徽标同一套语义 token。 */
+.cx-account-body [data-slot="cx-notice"][data-level="danger"] {
+  border-color: var(--v2-state-fg-danger);
+  color: var(--v2-state-fg-danger);
+}
+
+@keyframes cx-notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* [cx] 刷新全部账户数据时图标持续旋转：原先只把按钮置灰，长请求下看不出「在进行中」。 */
+.cx-account-body [data-slot="cx-refresh-button"][data-spinning] svg {
+  animation: cx-spin 900ms linear infinite;
+}
+
+@keyframes cx-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 尊重系统「减少动态效果」：入场位移与持续旋转都关掉，只保留状态本身。 */
+@media (prefers-reduced-motion: reduce) {
+  .cx-account-body [data-slot="cx-notice"],
+  .cx-account-body [data-slot="cx-refresh-button"][data-spinning] svg {
+    animation: none;
+  }
+}
+
+.cx-account-body [data-slot="cx-key-col"] {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  border-radius: 10px;
+  background: var(--v2-background-bg-layer-01);
+  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-muted);
+}
+
+.cx-account-body [data-slot="cx-key-col-head"] {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 14px;
+  border-bottom: 0.5px solid var(--v2-border-border-base);
+}
+
+.cx-account-body [data-slot="cx-key-col-copy"] {
+  min-width: 0;
+}
+
+.cx-account-body [data-slot="cx-key-col-title"] {
+  color: var(--v2-text-text-base);
+  font-size: 13px;
+  font-weight: 530;
+}
+
+.cx-account-body [data-slot="cx-key-col-form"] {
+  flex-shrink: 0;
+  padding: 10px 14px 0;
+}
+
+.cx-account-body [data-slot="cx-key-count"] {
+  display: inline-flex;
+  min-width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  margin-left: 8px;
+  border-radius: 99px;
+  background: var(--v2-background-bg-layer-03);
+  color: var(--v2-text-text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-account-body [data-slot="cx-key-col-tip"] {
+  display: inline;
+  margin-left: 10px;
+  color: var(--v2-text-text-muted);
+  font-size: 10px;
+}
+
+/* [cx] key 列表既是滚动容器，也是卡片响应式的「尺寸容器」。卡片断点用 @container
+   按本列表实宽触发，而非 viewport——因为 dialog 宽度是 min(100vw-32, 980px)，与
+   viewport 不是一回事：用 viewport 断点会在某段窗口宽度下（4 列还没堆叠、但固定的
+   306px 指标列已放不下）横向溢出。container-type: inline-size 只约束行内轴，不影响
+   flex:1 撑高与竖直滚动。 */
+.cx-account-body [data-slot="cx-key-list"] {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  overflow-y: auto;
+  container-type: inline-size;
+  container-name: cx-keys;
+}
+
+/* 桌面宽度下一行完整呈现一个 Key：身份、输入/输出、指标、额度和操作横向排布（5 大块）。
+   只有身份列可伸缩（1fr），其余列全固定宽度——每个 KeyCard 是独立 grid，
+   若用 auto 让列宽跟随各行内容（如指标列在 loading/error 行塌缩、操作列编辑态多一个按钮），
+   行与行的列边界就会错位。故：
+     · 身份列 1fr（最小 140px），承载 label + sk**** 和分组标签同行；
+     · 输入/输出列固定 64px（上下两行 ↑输入 / ↓输出，无标题，↑↓ 前缀自明）；
+     · 指标列固定 236px（今日 Tokens / 今日费用 / 累计费用 / 模型 四格，格宽随内容不等宽）；
+     · 额度列 160–190px；操作列固定 44px（编辑态两个 20px 按钮 + 4px 间隙）。
+   右上角删除入口用绝对定位，故右侧留出 padding 让其不压住操作区。 */
+.cx-account-body [data-slot="cx-key-card"] {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 64px;
+  grid-template-columns: minmax(140px, 1fr) 64px 236px minmax(160px, 190px) 44px;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 34px 10px 12px;
+  border-radius: 7px;
+  background: var(--v2-background-bg-layer-02);
+  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-muted);
+  outline: none;
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.cx-account-body [data-slot="cx-key-card"][data-clickable] {
+  cursor: pointer;
+}
+
+.cx-account-body [data-slot="cx-key-card"][data-clickable]:hover {
+  background: var(--v2-background-bg-layer-03);
+}
+
+.cx-account-body [data-slot="cx-key-card"][data-clickable]:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--v2-border-border-focus);
+}
+
+/* 激活态不再依赖按钮或标签：强调背景 + 左侧色条让当前 Key 一眼可辨。 */
+.cx-account-body [data-slot="cx-key-card"][data-active] {
+  background: var(--v2-background-bg-layer-03);
+  box-shadow:
+    inset 3px 0 0 var(--v2-background-bg-accent),
+    inset 0 0 0 0.5px var(--v2-border-border-focus);
+}
+
+/* [cx] 删除入口固定在卡片右上角，绝对定位不占网格列（卡片右侧已留 34px padding）。
+   点击原地展开确认（✓/✕），确认按钮同处渲染。
+   注意：TSX 里 data-slot 是 cx-key-delete-corner，选择器必须与之一致，
+   否则该 div 退化成普通网格子项、占掉一列，把整行挤乱。 */
+.cx-account-body [data-slot="cx-key-delete-corner"] {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  opacity: 0.72;
+  transition: opacity 120ms ease;
+}
+
+.cx-account-body [data-slot="cx-key-card"]:hover [data-slot="cx-key-delete-corner"],
+.cx-account-body [data-slot="cx-key-card"]:focus-within [data-slot="cx-key-delete-corner"],
+.cx-account-body [data-slot="cx-key-card"][data-active] [data-slot="cx-key-delete-corner"] {
+  opacity: 1;
+}
+
+.cx-account-body [data-slot="cx-key-card-head"],
+.cx-account-body [data-slot="cx-key-actions"] {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+
+.cx-account-body [data-slot="cx-key-card-head"] {
+  gap: 8px;
+}
+
+/* [dokng] 画布四槽位入口（生图 / 视频 / 文本 / 音频）：从原「绝对定位钉右上角」（right:44px、
+   会压到右侧 io/指标数据）改为身份列（cx-key-card-head，1fr）内的 flex 子项，靠右排布，
+   填掉身份列吸收的富余留白（「前面还很宽」），与右侧数据列拉开距离，消除挤压。
+   四个 small 按钮（约 92px：4×20px + 3×4px gap）横排；flex-shrink:0 保证 label 再长也不压缩按钮，
+   label 过长以 ellipsis 兜底；随容器断点跟 header 一起重排，不再脱离流。
+   与删除/编辑同为 IconButtonV2 small。常态半透明，hover / 选中态转实；已选槽位 variant="contrast" 高亮。 */
+.cx-account-body [data-slot="cx-canvas-slots"] {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  opacity: 0.72;
+  transition: opacity 120ms ease;
+}
+
+.cx-account-body [data-slot="cx-key-card"]:hover [data-slot="cx-canvas-slots"],
+.cx-account-body [data-slot="cx-key-card"]:focus-within [data-slot="cx-canvas-slots"],
+.cx-account-body [data-slot="cx-key-card"][data-active] [data-slot="cx-canvas-slots"] {
+  opacity: 1;
+}
+
+.cx-account-body [data-slot="cx-key-card-title"] {
+  min-width: 0;
+  flex: 1;
+}
+
+.cx-account-body [data-slot="cx-key-label"] {
+  overflow: hidden;
+  color: var(--v2-text-text-base);
+  font-size: 13px;
+  font-weight: 530;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* [cx] sk**** 与分组标签同一行：打码 key 与分组徽标横排，分组不再单独占一行。 */
+.cx-account-body [data-slot="cx-key-masked-row"] {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.cx-account-body [data-slot="cx-key-masked"] {
+  overflow: hidden;
+  color: var(--v2-text-text-faint);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* [cx] 输入/输出独立列（卡片第 2 列，64px）：上下两行 ↑输入 / ↓输出，无标题，行高统一。 */
+.cx-account-body [data-slot="cx-token-io-col"] {
+  display: flex;
+  min-width: 0;
+  height: 40px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  color: var(--v2-text-text-base);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-account-body [data-slot="cx-token-io-col"] > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* [cx] 单行 Key 项内的紧凑指标组：4 格（今日 Tokens / 今日费用 / 累计费用 / 模型）不等宽，
+   列宽随各格内容自适应（auto），短内容不再被强行拉到固定宽度、整组更紧凑。
+   固定高度保证每格两行（标题 + 值）时行高统一。「输入/输出」已拆到独立列（见 cx-key-io），
+   不再占本组格位。 */
+.cx-account-body [data-slot="cx-token-stats"] {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, auto));
+  gap: 6px;
+  min-height: 40px;
+  align-items: center;
+  justify-content: start;
+}
+
+.cx-account-body [data-slot="cx-token-stat"] {
+  display: flex;
+  min-width: 0;
+  height: 40px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding-left: 8px;
+  border-left: 0.5px solid var(--v2-border-border-base);
+}
+
+.cx-account-body [data-slot="cx-token-stat"]:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.cx-account-body [data-slot="cx-token-stat"] > span {
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-account-body [data-slot="cx-token-stat"] > strong {
+  overflow: hidden;
+  color: var(--v2-text-text-base);
+  font-size: 12px;
+  font-weight: 590;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-account-body [data-slot="cx-key-quota"] {
+  min-width: 0;
+}
+
+.cx-account-body [data-slot="cx-key-bar-row"] {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cx-account-body [data-slot="cx-key-bar-row"] > span {
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-account-body [data-slot="cx-key-bar-track"] {
+  width: 100%;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--v2-background-bg-layer-04);
+}
+
+.cx-account-body [data-slot="cx-key-bar-fill"] {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--v2-background-bg-accent);
+}
+
+/* [cx] loading/切换中/错误态占位。错误态里多了「重试」按钮，故改 flex 横排：
+   文案自身裁剪（min-width:0 + 内层 span 省略号），按钮不被压缩。 */
+.cx-account-body [data-slot="cx-key-state"] {
+  display: flex;
+  min-width: 0;
+  grid-column: 2 / 5;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-account-body [data-slot="cx-key-state"] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 失败原因用危险色，与「加载中…」这类中性占位区分开。 */
+.cx-account-body [data-slot="cx-key-state"][data-error] > span {
+  color: var(--v2-state-fg-danger);
+}
+
+/* 就地重试按钮：文字型小按钮，不抢卡片主操作（编辑/删除）的视觉权重。 */
+.cx-account-body [data-slot="cx-key-retry"] {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 0.5px solid var(--v2-border-border-base);
+  border-radius: 5px;
+  background: var(--v2-background-bg-layer-03);
+  color: var(--v2-text-text-base);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.cx-account-body [data-slot="cx-key-retry"]:hover {
+  background: var(--v2-background-bg-layer-04);
+}
+
+.cx-account-body [data-slot="cx-key-retry"]:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--v2-border-border-focus);
+}
+
+.cx-account-body [data-slot="cx-key-actions"] {
+  justify-content: flex-end;
+  gap: 4px;
+  opacity: 0.72;
+  white-space: nowrap;
+  transition: opacity 120ms ease;
+}
+
+/* [dokng] 模型刷新中的明确反馈：reset 图标缓慢旋转。按钮本身 disabled，避免重复触发内核 dispose；
+   prefers-reduced-motion 下停动画，保留禁用态 + tooltip「正在刷新模型…」作为状态反馈。 */
+@keyframes cx-model-refresh-spin {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+.cx-account-body .cx-model-refresh-button [data-slot="icon-svg"] {
+  animation: cx-model-refresh-spin 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-account-body .cx-model-refresh-button [data-slot="icon-svg"] {
+    animation: none;
+  }
+}
+
+.cx-account-body [data-slot="cx-key-card"]:hover [data-slot="cx-key-actions"],
+.cx-account-body [data-slot="cx-key-card"]:focus-within [data-slot="cx-key-actions"],
+.cx-account-body [data-slot="cx-key-card"][data-active] [data-slot="cx-key-actions"] {
+  opacity: 1;
+}
+
+.cx-account-body [data-slot="cx-delete-confirm-button"] {
+  background: var(--v2-state-bg-danger);
+  color: var(--v2-state-fg-danger);
+}
+
+.cx-account-body [data-slot="cx-form-error"] {
+  color: var(--v2-state-fg-danger);
+  font-size: 11px;
+}
+
+.cx-account-body [data-slot="cx-unlimited-tag"] {
+  width: fit-content;
+  margin: 0;
+}
+
+/* [cx] key 徽标行：状态 / 分组 / 动态倍率 / 过期。小徽标横向排列，可换行。 */
+.cx-account-body [data-slot="cx-key-meta"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.cx-account-body [data-slot="cx-key-meta"]:empty {
+  display: none;
+  margin-bottom: 0;
+}
+
+/* 分组徽标：中性色，标注当前 key 生效的定价分组。 */
+.cx-account-body [data-slot="cx-group-tag"] {
+  margin: 0;
+}
+
+/* 动态倍率徽标：accent 色，强调该 key 走渠道动态倍率而非固定倍率。 */
+.cx-account-body [data-slot="cx-dynamic-tag"] {
+  margin: 0;
+  background: var(--v2-background-bg-accent);
+  color: var(--v2-text-text-on-accent, var(--v2-text-text-base));
+}
+
+/* 状态徽标（禁用 / 过期 / 耗尽）与过期告警徽标：按 level 上色。
+   danger（已禁用 / 已过期 / 耗尽）走危险色；soon（临近过期）走警示色。 */
+.cx-account-body [data-slot="cx-status-tag"],
+.cx-account-body [data-slot="cx-expiry-tag"] {
+  margin: 0;
+}
+
+.cx-account-body [data-slot="cx-status-tag"][data-level="danger"],
+.cx-account-body [data-slot="cx-expiry-tag"][data-level="expired"] {
+  background: var(--v2-state-bg-danger);
+  color: var(--v2-state-fg-danger);
+}
+
+.cx-account-body [data-slot="cx-expiry-tag"][data-level="soon"] {
+  background: var(--v2-state-bg-warning, var(--v2-background-bg-layer-04));
+  color: var(--v2-state-fg-warning, var(--v2-text-text-base));
+}
+
+/* [cx] 「输入 / 输出」独立列的值。用 span 承载（非 strong），但需覆盖上面的
+   `cx-token-stat > span`（9px 标题样式）——故选择器带 [data-slot] 提高特异性，
+   还原成与 strong 相近的值样式：略小字号容纳「↑x ↓y」两段，等宽数字、单行裁剪。 */
+.cx-account-body [data-slot="cx-token-stat"] > span[data-slot="cx-token-io"] {
+  overflow: hidden;
+  color: var(--v2-text-text-base);
+  font-size: 11px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-account-body [data-slot="cx-add-form"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 10px;
+  padding: 16px 20px;
+}
+
+.cx-account-body [data-slot="cx-add-form"] [data-slot="cx-form-error"],
+.cx-account-body [data-slot="cx-add-form"] [data-slot="cx-form-actions"] {
+  grid-column: 1 / -1;
+}
+
+.cx-account-body .cx-add-key-trigger {
+  width: fit-content;
+  margin: 12px 20px;
+}
+
+.cx-account-body [data-slot="cx-form-actions"] {
+  display: flex;
+  gap: 8px;
+}
+
+.cx-account-body .cx-flex-1 {
+  flex: 1;
+}
+
+.cx-account-body [data-slot="cx-state-box"] {
+  padding: 48px 24px;
+  color: var(--v2-text-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.cx-account-body [data-slot="cx-onboard"] {
+  max-width: 480px;
+  margin: 24px auto 0;
+  padding: 24px;
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-01);
+  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-muted);
+  text-align: center;
+}
+
+.cx-account-body [data-slot="cx-onboard-icon"] {
+  display: flex;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 14px;
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-03);
+  color: var(--v2-icon-icon-base);
+}
+
+.cx-account-body [data-slot="cx-onboard-title"] {
+  margin-bottom: 8px;
+  color: var(--v2-text-text-base);
+  font-size: 15px;
+  font-weight: 640;
+}
+
+.cx-account-body [data-slot="cx-onboard-desc"],
+.cx-account-body [data-slot="cx-import-notice"],
+.cx-account-body [data-slot="cx-import-done-text"] {
+  margin-bottom: 16px;
+  color: var(--v2-text-text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cx-account-body .cx-site-button {
+  margin-bottom: 18px;
+}
+
+.cx-account-body [data-slot="cx-onboard-divider"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+  color: var(--v2-text-text-faint);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.cx-account-body [data-slot="cx-onboard-divider"]::before,
+.cx-account-body [data-slot="cx-onboard-divider"]::after {
+  height: 0.5px;
+  flex: 1;
+  background: var(--v2-border-border-base);
+  content: "";
+}
+
+.cx-account-body [data-slot="cx-onboard"] [data-slot="cx-add-form"] {
+  /* [cx] 引导态弹窗固定窄（cx-onboard max-width 480px），两列网格会让 key 输入与名称输入
+     挤在一行并重叠——引导语境只填一个 key，强制单列纵向堆叠，清晰且绝不重叠。 */
+  grid-template-columns: 1fr;
+  padding: 12px 0 0;
+}
+
+.cx-account-body [data-slot="cx-onboard"] [data-slot="cx-add-form"] > * {
+  grid-column: 1;
+}
+
+.cx-account-body [data-slot="cx-import-row"] {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 12px 0;
+  border-bottom: 0.5px solid var(--v2-border-border-base);
+  font-size: 13px;
+}
+
+.cx-account-body [data-slot="cx-import-row"]:last-child,
+.cx-account-body [data-slot="cx-import-row"][data-last] {
+  border-bottom: 0;
+}
+
+.cx-account-body [data-slot="cx-import-row-label"] {
+  flex-shrink: 0;
+  color: var(--v2-text-text-muted);
+}
+
+.cx-account-body [data-slot="cx-import-row-value"] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--v2-text-text-base);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-account-body [data-slot="cx-import-done"] {
+  text-align: center;
+}
+
+/* [cx] 卡片响应式按 key 列表「实宽」（@container）分档，不按 viewport：
+     · 5 列横排最小宽 ≈ 140 + 64 + 236 + 160 + 44 + 4×16(gap) = 708px；
+   故容器 ≤778px 进收紧档、≤707px 堆叠（见下方 @container 块），
+   区间连续无重叠，任何列宽下都不会横向溢出。 */
+@container cx-keys (max-width: 778px) {
+  /* 收紧档：仍是 5 列横排，只收窄列间距与额度列，io/指标/操作列不变，行间边界对齐。 */
+  .cx-account-body [data-slot="cx-key-card"] {
+    grid-template-columns: minmax(120px, 1fr) 60px 220px minmax(130px, 160px) 44px;
+    gap: 10px;
+  }
+}
+
+/* 堆叠档：key 列实宽 < 708px（收紧档也塞不下）时，改为「身份+操作」一行、
+   io / 指标 / 额度 / 状态各自整行的两列堆叠布局，彻底不再横排，避免指标组溢出。
+   区间与收紧档（≤778px）衔接：708–778 收紧、≤707 堆叠，连续无空档。 */
+@container cx-keys (max-width: 707px) {
+  .cx-account-body [data-slot="cx-key-card"] {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    gap: 8px 12px;
+  }
+
+  .cx-account-body [data-slot="cx-key-card-head"] {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  /* io 列堆叠时并入指标行上方（第 2 行整行），↑↓ 改横向排列省高度。 */
+  .cx-account-body [data-slot="cx-token-io-col"] {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    flex-direction: row;
+    gap: 12px;
+  }
+
+  .cx-account-body [data-slot="cx-token-stats"] {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+
+  .cx-account-body [data-slot="cx-key-quota"] {
+    grid-row: 4;
+    grid-column: 1 / -1;
+  }
+
+  .cx-account-body [data-slot="cx-key-state"] {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .cx-account-body [data-slot="cx-key-actions"] {
+    grid-row: 1;
+    grid-column: 2;
+  }
+}
+
+/* 更窄档：堆叠后指标组仍是固定 384px（5×72+4×6），当 key 列实宽塞不下整行 384px 时
+   降到 2 列，避免指标组自身横向溢出。按容器实宽触发，与 viewport 无关。
+   2 列时左列为第 1/3/5 项（nth-child(odd)），清其左边框与左内边距。 */
+@container cx-keys (max-width: 420px) {
+  .cx-account-body [data-slot="cx-token-stats"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 0;
+  }
+
+  .cx-account-body [data-slot="cx-token-stat"] {
+    width: auto;
+  }
+
+  .cx-account-body [data-slot="cx-token-stat"]:nth-child(odd) {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .cx-account-body {
+    padding: 0 16px 16px;
+  }
+
+  .cx-account-body [data-slot="cx-dashboard-head"] {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .cx-account-body [data-slot="cx-account-head"] {
+    flex-wrap: wrap;
+  }
+
+  .cx-account-body [data-slot="cx-connection-tag"] {
+    display: none;
+  }
+
+  .cx-account-body [data-slot="cx-summary"] {
+    grid-template-columns: 1fr;
+  }
+
+  .cx-account-body [data-slot="cx-usage-visual"] {
+    padding: 14px 16px;
+  }
+
+  .cx-account-body [data-slot="cx-usage-ring"] {
+    width: 76px;
+    height: 76px;
+    flex-basis: 76px;
+  }
+
+  .cx-account-body [data-slot="cx-overview-grid"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 0;
+  }
+
+  .cx-account-body [data-slot="cx-overview-item"]:nth-child(3) {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .cx-account-body [data-slot="cx-add-form"] {
+    grid-template-columns: 1fr;
+  }
+
+  .cx-account-body [data-slot="cx-add-form"] > * {
+    grid-column: 1;
+  }
+}
+
+@media (max-width: 480px) {
+  /* 窄屏改为整体自然滚动：各区不再固定高度、Keys 列表不再独立滚动，避免双滚动条。 */
+  [data-slot="dialog-content"] [data-slot="dialog-body"].cx-account-body {
+    overflow-y: auto;
+  }
+
+  .cx-account-body [data-slot="cx-dashboard"] {
+    display: flex;
+    height: auto;
+    min-height: 100%;
+    flex-direction: column;
+  }
+
+  .cx-account-body [data-slot="cx-key-col"] {
+    flex: none;
+    min-height: 0;
+  }
+
+  .cx-account-body [data-slot="cx-key-list"] {
+    overflow-y: visible;
+  }
+
+  .cx-account-body [data-slot="cx-dashboard-head"] {
+    flex-direction: column;
+  }
+
+  .cx-account-body [data-slot="cx-dashboard-actions"] {
+    width: 100%;
+  }
+
+  .cx-account-body [data-slot="cx-dashboard-actions"] [data-component="button-v2"] {
+    flex: 1;
+  }
+}

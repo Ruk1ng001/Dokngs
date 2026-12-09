@@ -183,7 +183,7 @@ scripts/update.sh v1.17.15
 git commit brand/BASE_TAG brand/BASE_SHA opencode -m "chore: 跟随 opencode <新版本>"
 ```
 
-> `brand/patches/*.patch` 是相对 `opencode/` 的定制补丁，编译发布前需在新基线上重放
+> `brand/overlay/ + scripts/apply-brand.py` 是相对 `opencode/` 的定制补丁，编译发布前需在新基线上重放
 > （CI 的 package job 已在编译前自动重放，见下）。若上游改动导致补丁冲突，需按
 > [CUSTOMIZATION.md](CUSTOMIZATION.md#补丁工作流) 更新补丁。
 
@@ -194,17 +194,17 @@ git commit brand/BASE_TAG brand/BASE_SHA opencode -m "chore: 跟随 opencode <�
 **升级段**（每日定时 / 手动，各自独立）：
 
 - **upgrade-opencode**（北京时间 00:23 定时）：检测 opencode 上游最新稳定 tag，切过去 strict
-  重放 `brand/patches/` + typecheck 通过后，刷新基线并推 `main`，再打 `v*-dokng.N` tag。
+  重放 `brand/overlay/` + typecheck 通过后，刷新基线并推 `main`，再打 `v*-dokng.N` tag。
   该 tag 用 `RELEASE_PAT` 推送，触发本 workflow 的发布段自动出包。
 - **upgrade-canvas**（北京时间 01:47 定时）：检测 infinite-canvas 上游最新稳定 tag，重放
-  `brand/canvas-patches/` + 构建验证后刷新画布基线并推 `main`。**不打 tag**——画布不独立发版，
+  `brand/canvas/` + 构建验证后刷新画布基线并推 `main`。**不打 tag**——画布不独立发版，
   其变更搭下一次 opencode 升级或手动发布的车一起出包。
 
 **发布段**（推送 tag `v*-dokng.*` 或手动 `mode=release` 触发，三段 job 串联）：
 
 1. **detect**：读 `brand/BASE_TAG` + 已有 git tag，算出下一个版本号
    `<opencode版本>-dokng.N`；登记渠道 Secret 为日志掩码；手动触发路径下建立并推送该 tag。
-2. **package**（四平台矩阵）：checkout（含 submodule）→ 重放 `brand/patches/` →
+2. **package**（四平台矩阵）：checkout（含 submodule）→ 重放 `brand/overlay/` →
    `bun install` → `bun run build` → `electron-builder --config brand/electron-builder.brand.ts`
    出包（`.dmg` = macOS arm64/x64 runner，`.exe` = Windows runner，`.AppImage` = Linux runner）。
 3. **release**：汇总各平台产物，合并 `latest*.yml`，上传 Cloudflare R2。
@@ -251,5 +251,5 @@ workflow artifact 里可手动取；但那种运行不产生可供客户端更�
 
 第二上游 [infinite-canvas](https://github.com/basketikun/infinite-canvas)（submodule
 `infinite-canvas/`，内嵌画布功能的来源）采用 **AGPL-3.0** 许可证；其构建产物随桌面安装包
-一起分发（`out/renderer/canvas/`），本仓库以 submodule + `brand/canvas-patches/` 补丁形式
+一起分发（`out/renderer/canvas/`），本仓库以 submodule + `brand/canvas/` 补丁形式
 公开全部对应源码与修改，遵循其源码提供义务。

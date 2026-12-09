@@ -112,7 +112,7 @@ main() {
 
   # submodule 工作区必须干净，否则 checkout -f 会丢改动
   if [ -n "$(git -C "$SRC_DIR" status --porcelain 2>/dev/null)" ]; then
-    err "upstream/ 有未提交的改动，拒绝切换 tag（改动应导出到 brand/patches/）。"
+    err "upstream/ 有未提交的改动，拒绝切换 tag（请先清理工作区）。"
     git -C "$SRC_DIR" status --short >&2
     exit 1
   fi
@@ -188,10 +188,10 @@ main() {
   # —— 7. 自动验证品牌层在新基线上的可重放性（临时 worktree，不碰当前工作区）——
   # 失败不回滚基线：基线切换本身是成功且干净的，失败信号要留给维护者修 brand/；
   # 以非零退出阻断「升级完直接发布」的误操作。
-  log "验证补丁/叠加层在新基线 $target_tag 上的可重放性…"
+  log "验证品牌层在新基线 $target_tag 上的可重放性…"
   if ! "$SCRIPT_DIR/apply-patches.sh" --check; then
     err "品牌层在新基线 $target_tag 上重放失败：基线文件已更新、gitlink 已暂存，"
-    err "但必须先修复 brand/（诊断：scripts/apply-patches.sh --check-3way），"
+    err "但必须先修复 brand/（见 scripts/apply-brand.py），"
     err "重跑 scripts/apply-patches.sh --check 通过后再提交/发布。"
     exit 1
   fi

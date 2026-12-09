@@ -5,12 +5,18 @@ on:
     paths:
       - '.github/workflows/**'
       - 'scripts/**'
+      - 'cc-switch/scripts/**'
+      - 'cc-switch/brand/**'
       - 'open-code/scripts/**'
+      - 'open-code/brand/**'
   pull_request:
     paths:
       - '.github/workflows/**'
       - 'scripts/**'
+      - 'cc-switch/scripts/**'
+      - 'cc-switch/brand/**'
       - 'open-code/scripts/**'
+      - 'open-code/brand/**'
   workflow_dispatch:
 
 permissions:
@@ -24,7 +30,5 @@ jobs:
       - uses: actions/checkout@v5
         with:
           submodules: false
-      - name: 发布事务、版本保护与补丁修复回归
-        run: |
-          python3 -m unittest discover -s scripts -p 'test_*.py' -v
-          python3 open-code/scripts/test-rebase-patches.py -v
+      - name: 发布事务、版本保护与零补丁品牌挂载回归校验
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v

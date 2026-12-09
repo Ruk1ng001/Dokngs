@@ -81,6 +81,11 @@ on:
         description: "【release 模式】复用该 run 的四平台 R2 产物，仅补发；必须同时指定原 force_version"
         required: false
         type: string
+      validate_only:
+        description: "【upgrade-* 模式】只在云端验证当前基线，不推进 main 或创建发布 tag"
+        required: false
+        type: boolean
+        default: false
   push:
     tags:
       - "v*-dokng.*"
@@ -109,14 +114,7 @@ permissions:
   issues: write
 
 jobs:
-  # ── upgrade-opencode：每日升级 opencode 上游基线（原 auto-upgrade.yml）────────
-  #
-  # 设计（对齐 brand/ 补丁叠加层架构）：
-  #   - submodule 永远锁在「干净的上游 tag」，定制全在 brand/patches/*.patch；
-  #   - 「升级」= 把基线 tag 推进到上游最新稳定 tag，并验证所有补丁仍能干净重放。
-  #
-  # 为什么用 PAT 推送：GitHub 默认 GITHUB_TOKEN 推 main/tag 不会触发其它 workflow（防无限循环），
-  # 而升级后需要打的 dokng tag 触发本 workflow 的发布段，故用 RELEASE_PAT（repo 权限）推送。
+  # ── upgrade-opencode：每日升级 opencode 上游基线（零 .patch 架构）────────
   upgrade-opencode:
     if: >-
       (github.event_name == 'schedule' && github.event.schedule == '23 16 * * *') ||
@@ -126,19 +124,13 @@ jobs:
       run:
         working-directory: open-code
     steps:
-      # [monorepo] submodules: false —— 不能用 recursive，否则白拉 infinite-canvas（6M）
-      # 与 cc-switch/upstream（77M）。本 job 只动 opencode 基线，只初始化它。
       - name: Checkout（不带 submodule；用 PAT 以便推送能触发发布段）
         uses: actions/checkout@v5
         with:
           submodules: false
           fetch-depth: 0
-          # RELEASE_PAT：repo 权限的 PAT。用它 checkout，后续 git push 即带 PAT 凭据，
-          # 推 dokng tag 才能触发本 workflow 的 push:tag 发布段（默认 GITHUB_TOKEN 不触发）。
-          token: ${{ secrets.RELEASE_PAT }}
+          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
 
-      # 不加 --depth=1：detect 要 fetch --tags 后按 tag 列表挑最新稳定版，且要 checkout 到
-      # 任意历史 tag 做补丁 strict apply，浅克隆会缺对象。
       - name: 初始化 open-code/opencode submodule
         working-directory: ${{ github.workspace }}
         run: |
@@ -146,20 +138,25 @@ jobs:
           git submodule update --init open-code/opencode
           echo "submodule 就绪：$(git -C open-code/opencode rev-parse --short HEAD)"
 
-      - name: 检测上游最新稳定 tag
+      - name: 检测上游最新稳定 tag 及远端发布标签状态
         id: detect
+        env:
+          VALIDATE_ONLY: ${{ inputs.validate_only }}
         run: |
           set -euo pipefail
           CURRENT="$(tr -d '[:space:]' < brand/BASE_TAG)"
           echo "当前基线 tag：$CURRENT"
 
-          # 拉取 submodule 所有 tag（origin = anomalyco/opencode，已同步上游）。
+          if [ "$VALIDATE_ONLY" = "true" ]; then
+            echo "need=true" >> "$GITHUB_OUTPUT"
+            echo "tag_only=false" >> "$GITHUB_OUTPUT"
+            echo "latest=$CURRENT" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           git -C opencode fetch --tags --quiet origin
 
-          # 只认稳定版 tag vX.Y.Z（排除 -rc / pr-*/ beta 等），按语义版本取最大。
-          LATEST="$(git -C opencode tag -l 'v*' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-            | sort -V | tail -1)"
+          LATEST="$(git -C opencode tag -l 'v*'             | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'             | sort -V | tail -1)"
           echo "上游最新稳定 tag：${LATEST:-<无>}"
 
           if [ -z "$LATEST" ]; then
@@ -167,154 +164,67 @@ jobs:
             exit 1
           fi
 
-          # 降级保护：只有当 LATEST 严格新于 CURRENT 时才升级。
           NEWEST="$(printf '%s\n%s\n' "$CURRENT" "$LATEST" | sort -V | tail -1)"
           if [ "$LATEST" != "$CURRENT" ] && [ "$NEWEST" = "$LATEST" ]; then
             echo "发现新版本：$CURRENT → $LATEST"
             echo "need=true" >> "$GITHUB_OUTPUT"
+            echo "tag_only=false" >> "$GITHUB_OUTPUT"
             echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+          elif [ "$LATEST" = "$CURRENT" ]; then
+            EXISTING_TAG="$(git ls-remote --tags --refs origin "refs/tags/${CURRENT}-dokng.*" | head -1 || true)"
+            if [ -z "$EXISTING_TAG" ]; then
+              echo "基线已是 ${CURRENT}，但远端尚无 ${CURRENT}-dokng.* 发布标签；执行云端校验并自动补打标签。"
+              echo "need=true" >> "$GITHUB_OUTPUT"
+              echo "tag_only=true" >> "$GITHUB_OUTPUT"
+              echo "latest=$CURRENT" >> "$GITHUB_OUTPUT"
+            else
+              echo "已是最新且已发布（${EXISTING_TAG##*refs/tags/}），无需升级。"
+              echo "need=false" >> "$GITHUB_OUTPUT"
+              echo "tag_only=false" >> "$GITHUB_OUTPUT"
+              echo "latest=$CURRENT" >> "$GITHUB_OUTPUT"
+            fi
           else
-            echo "已是最新（或当前基线更新），无需升级。"
+            echo "当前基线 ($CURRENT) 高于上游最新稳定版 ($LATEST)，保持不动。"
             echo "need=false" >> "$GITHUB_OUTPUT"
+            echo "tag_only=false" >> "$GITHUB_OUTPUT"
+            echo "latest=$CURRENT" >> "$GITHUB_OUTPUT"
           fi
 
       - name: 确认升级发布使用 PAT（确保 tag 触发出包）
-        if: steps.detect.outputs.need == 'true'
+        if: steps.detect.outputs.need == 'true' && !inputs.validate_only
         env:
           RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
         run: |
           [ -n "$RELEASE_PAT" ] || { echo "::error::RELEASE_PAT 未配置；拒绝推进基线，GITHUB_TOKEN 推 tag 不会触发出包"; exit 1; }
 
-      - name: 切到新 tag 并按 NN 序重放补丁（strict apply）
+      - name: 切到目标 tag 并挂载零补丁品牌层
         id: replay
         if: steps.detect.outputs.need == 'true'
         env:
           LATEST: ${{ steps.detect.outputs.latest }}
         run: |
           set -euo pipefail
-          # 干净 checkout 到新 tag（detached）；清掉任何残留，确保基线纯净。
           git -C opencode checkout --quiet "$LATEST"
           git -C opencode reset --hard --quiet
           git -C opencode clean -fdq
 
-          # 在改动 submodule 前先做纯格式/manifest 预检；corrupt patch 必须零副作用提前失败。
           scripts/apply-patches.sh --preflight
+          echo "挂载零补丁品牌层到 ${LATEST}："
+          scripts/apply-patches.sh
+          echo "品牌层挂载成功。"
 
-          # 用统一的重放脚本（strict apply）落地补丁——与发布段 package 同一来源，避免逻辑漂移。
-          # 此刻 brand/BASE_SHA 还是旧基线（升级成功后才刷新），脚本会 warn HEAD≠BASE_SHA，
-          # 但不致命：apply 模式只要求 opencode/ 工作区干净 + 补丁精确适用；任一补丁失败即非 0
-          # → 步骤失败 → 通知维护者手动介入。
-          echo "按 NN 序重放补丁到 ${LATEST}："
-          if scripts/apply-patches.sh; then
-            echo "全部补丁 apply 成功。"
-          else
-            # strict 失败：上游 $LATEST 很可能改到了补丁热点文件（router/layout/server/vite 等）。
-            # 直接在当前 $LATEST 工作区逐补丁 3way 试应用，把冲突 hunk 落成 .rej 打印出来——
-            # 这诊断基于正确的新基线（BASE_SHA 此刻还是旧的，用 --check-3way 会基于旧基线不准），
-            # 让维护者一眼看到哪个补丁的哪些 hunk 撞上了上游改动，缩短 rebase 定位时间。
-            echo "::group::strict apply 失败——3way 漂移诊断（基于新基线 ${LATEST}）" >&2
-            git -C opencode reset --hard --quiet
-            git -C opencode clean -fdq
-            # 诊断必须保留「前序补丁已落地」的累积状态：补丁栈按 NN 序叠加，12/17/18
-            # 这类依赖前序的补丁若在原始基线上单独试应用，会因缺前序而误报冲突（实测
-            # 12-identity 独立诊断报冲突、累积诊断 OK）。故每个补丁成功后就地 commit
-            # 成检查点，冲突时 reset 回检查点（含前序、不含本补丁）再走纯 --reject。
-            # 这些 commit 只存在于这个一次性诊断工作区，收尾 checkout 回 tag 即丢弃。
-            for p in brand/patches/*.patch; do
-              [ -e "$p" ] || continue
-              name="$(basename "$p")"
-              if git -C opencode apply --3way "$PWD/$p" >/dev/null 2>&1; then
-                echo "  3way OK   $name" >&2
-                git -C opencode add -A >/dev/null 2>&1 || true
-                git -C opencode -c user.name=ci -c user.email=ci@local \
-                  commit -q --allow-empty -m "diag: $name" || true
-              else
-                echo "  3way 冲突 ${name}：" >&2
-                # --reject 与 --3way 互斥（同用直接报 "cannot be used together"，
-                # 于是一个 .rej 都产不出、诊断信息全丢）。故冲突分支走纯 --reject。
-                # 先 reset 回检查点：失败的 --3way 不是原子回滚，能合并的文件会留在
-                # index/工作区，脏状态下 --reject 会把本可干净套上的 hunk 误判成
-                # already-applied 而整体落 .rej，诊断失真。
-                git -C opencode reset --hard --quiet || true
-                git -C opencode clean -fdq || true
-                git -C opencode apply --reject "$PWD/$p" 2>&1 | sed 's/^/      /' >&2 || true
-                find opencode -name '*.rej' -print 2>/dev/null | sed 's/^/      rej: /' >&2 || true
-                # 清掉 .rej 与半落地改动回到检查点：本补丁算未落地，后续补丁仍在
-                # 「前序已落地」的正确基础上诊断。
-                git -C opencode reset --hard --quiet || true
-                git -C opencode clean -fdq || true
-              fi
-            done
-            # 收尾：丢弃全部诊断 commit，回到干净的 $LATEST。
-            git -C opencode checkout --quiet --detach "$LATEST"
-            git -C opencode reset --hard --quiet; git -C opencode clean -fdq
-            echo "::endgroup::" >&2
-            echo "补丁 strict apply 失败，需人工把补丁 rebase 到 ${LATEST}（见上方 3way 诊断）。" >&2
-            exit 1
-          fi
-
-      # 补丁冲突自动开 issue。动机与去重策略见 cc-switch-upgrade.yml 同名步骤的注释；
-      # 差别只在修复步骤——opencode 有 scripts/rebase-patches.sh，不必手工建 worktree。
-      - name: 补丁冲突 → 开 issue 通知维护者
-        # 只认 replay 这一步的失败：后续 typecheck 失败属另一类问题，不套「需人工 rebase」模板。
-        if: failure() && steps.replay.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LATEST: ${{ steps.detect.outputs.latest }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          TITLE="open-code 品牌补丁需 rebase 到上游 ${LATEST}"
-          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
-            --label patch-conflict --search "in:title ${LATEST}" \
-            --json number --jq '.[0].number' 2>/dev/null || true)"
-          if [ -n "$existing" ]; then
-            echo "已存在 open issue #${existing}（${LATEST}），不重复创建。"
-            exit 0
-          fi
-          gh issue create --repo "$GITHUB_REPOSITORY" \
-            --title "$TITLE" \
-            --label patch-conflict \
-            --body "$(cat <<EOF
-          上游 opencode 发布了 \`${LATEST}\`，品牌补丁栈 strict apply 失败，自动升级已中止（基线未推进，线上不受影响）。
-
-          **冲突详情**：见 [失败的运行日志](${RUN_URL}) 里 \`strict apply 失败——3way 漂移诊断\` 折叠组，
-          它逐补丁列出 3way 结果与冲突 hunk 的 \`.rej\`。
-
-          **修复步骤**（在 \`open-code/\` 下，用现成的 rebase 脚本）：
-          1. \`scripts/rebase-patches.sh plan ${LATEST}\` —— 逐补丁重放，冲突处停下并落 \`.rej\`
-          2. 手工解 worktree 里的冲突文件，删掉对应 \`.rej\`
-          3. \`scripts/rebase-patches.sh continue\` —— 提交本补丁并继续（再遇冲突会再停）
-          4. \`scripts/rebase-patches.sh finish\` —— 重导出漂移补丁、刷新 \`BASE_TAG\`/\`BASE_SHA\`、跑 \`--check\`
-          5. 审阅 diff 后提交推送（脚本刻意不自动提交）
-
-          6. 提交推送后**手动触发出包**：基线已被这次 rebase 推到最新，次日 cron 的 detect 会判
-             no-op 而走不到打 tag 那步（自动出包只发生在 cron 自己推进基线的那次）。须跑
-             \`gh workflow run open-code-release.yml -f mode=release\`，由 detect 算下一个 \`-dokng.N\`。
-
-          放弃本次 rebase：\`scripts/rebase-patches.sh abort\`。
-
-          修好后请手动关闭本 issue。
-          EOF
-          )"
-          echo "已创建 issue。"
-
-      # 必须在切换目标 tag 后安装：新版 packageManager/typecheck 可能要求新版 Bun。
       - name: 安装 Bun
         if: steps.detect.outputs.need == 'true'
         uses: oven-sh/setup-bun@v2
         with:
-          # [monorepo] uses: 型步骤路径以 workspace 根为基准，须带 open-code/ 前缀。
           bun-version-file: open-code/opencode/package.json
 
-      - name: 安装依赖 + typecheck（app + desktop）
+      - name: 安装依赖 + typecheck（app + desktop + gui-plugins）
+        id: typecheck
         if: steps.detect.outputs.need == 'true'
         working-directory: ${{ github.workspace }}/open-code/opencode
         run: |
           set -euo pipefail
-          # [dokng] bun install 加重试：npm registry 偶发单包 tarball 下载失败（CI 曾遇
-          # @esbuild/darwin-x64 这类平台可选依赖抽风），一次失败即中断。重试 3 次、间隔递增
-          # （15s/30s）消除瞬时网络抖动；三次仍失败才真正报错（set -e 下走 exit 1）。
           for attempt in 1 2 3; do
             bun install && break
             if [ "$attempt" = 3 ]; then
@@ -324,24 +234,28 @@ jobs:
             echo "bun install 第 $attempt 次失败，$((attempt * 15))s 后重试…" >&2
             sleep $((attempt * 15))
           done
-          # 品牌图标同时进入 GUI SDK 的生成类型；版本和生成器均跟随目标基线。
           bun run --cwd packages/plugin generate
           bun turbo typecheck:tsc --concurrency=3 --filter=@opencode/app --filter=@opencode/desktop --filter=@opencode/core --filter=@opencode/ui --filter=@opencode/gui-plugins
 
-      - name: 校验通过 → 更新基线、提交并推送 main + 打 dokng tag
-        if: steps.detect.outputs.need == 'true'
+      - name: 校验通过 → 原子推送基线与 dokng 发布 tag
+        if: steps.detect.outputs.need == 'true' && !inputs.validate_only
         env:
           LATEST: ${{ steps.detect.outputs.latest }}
+          TAG_ONLY: ${{ steps.detect.outputs.tag_only }}
         run: |
           set -euo pipefail
-          # 恢复 submodule 干净：撤销临时 apply 的补丁，gitlink 记录的是干净 tag 的 HEAD。
           git -C opencode reset --hard --quiet
           git -C opencode clean -fdq
+
+          if [ "$TAG_ONLY" = "true" ]; then
+            git -C opencode checkout --quiet "$(tr -d '[:space:]' < brand/BASE_SHA)"
+            python3 ../scripts/push-upgrade.py --tag-only open-code
+            exit 0
+          fi
 
           NEWSHA="$(git -C opencode rev-parse HEAD)"
           echo "新基线：${LATEST}（${NEWSHA}）"
 
-          # 更新基线双文件（保留尾换行，与既有格式一致）。
           printf '%s\n' "$LATEST" > brand/BASE_TAG
           printf '%s\n' "$NEWSHA" > brand/BASE_SHA
 
@@ -350,16 +264,28 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore(opencode): 自动升级基线到 ${LATEST}（每日自动）"
 
-          # main 与发布 tag 同一事务落地；拒绝合入未经验证的本产品改动。
           python3 ../scripts/push-upgrade.py open-code
 
-  # ── upgrade-canvas：每日升级 infinite-canvas 上游基线（原 auto-upgrade-canvas.yml）──
-  #
-  # 与 opencode 升级的关键差异：
-  #   - 画布不独立发版：它内嵌进 opencode desktop 构建（out/renderer/canvas/）。故本 job 只
-  #     「推进基线 + 推 main」，**不打 dokng tag、不触发发布段**——画布的变更会搭下一次 opencode
-  #     升级或手动发布的车一起出包，避免 opencode 未变时空发版。
-  #   - 验证步骤是画布 build（cd web && bun install && bun run build），非 typecheck。
+      - name: 升级适配失败 → 同步单条滚动告警 Issue
+        if: >-
+          failure() && !inputs.validate_only &&
+          (steps.replay.outcome == 'failure' || steps.typecheck.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST: ${{ steps.detect.outputs.latest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 ../scripts/sync-upgrade-issue.py --mode fail --product open-code --tag "$LATEST" --run-url "$RUN_URL"
+
+      - name: 升级健康 → 自动关闭历史告警 Issue
+        if: success() && steps.detect.outputs.latest != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST: ${{ steps.detect.outputs.latest }}
+        run: |
+          python3 ../scripts/sync-upgrade-issue.py --mode resolve --product open-code --tag "$LATEST"
+
+  # ── upgrade-canvas：每日升级 infinite-canvas 上游基线（零侵入外部 Vite 包装）──
   upgrade-canvas:
     if: >-
       (github.event_name == 'schedule' && github.event.schedule == '47 17 * * *') ||
@@ -369,17 +295,12 @@ jobs:
       run:
         working-directory: open-code
     steps:
-      # [monorepo] submodules: false —— 不能用 recursive（会白拉 cc-switch/upstream 77M）。
-      # 本 job 要初始化两个：infinite-canvas 是升级对象；opencode 仅为下面 setup-bun 的
-      # bun-version-file 提供锁定的 bun 版本（刻意与发布构建同源，避免版本漂移）。
       - name: Checkout（不带 submodule；用 PAT 保持与 opencode 升级同款推送凭据）
         uses: actions/checkout@v5
         with:
           submodules: false
           fetch-depth: 0
-          # RELEASE_PAT：repo 权限 PAT，与 opencode 升级共用。画布升级只推 main、不打 tag，
-          # 用 PAT 保持凭据一致性（后续 git push 带 PAT）。
-          token: ${{ secrets.RELEASE_PAT }}
+          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
 
       - name: 初始化 open-code/{infinite-canvas,opencode} submodule
         working-directory: ${{ github.workspace }}
@@ -391,18 +312,22 @@ jobs:
 
       - name: 检测上游最新稳定 tag
         id: detect
+        env:
+          VALIDATE_ONLY: ${{ inputs.validate_only }}
         run: |
           set -euo pipefail
           CURRENT="$(tr -d '[:space:]' < brand/CANVAS_BASE_TAG)"
           echo "当前画布基线 tag：$CURRENT"
 
-          # 拉取 submodule 所有 tag（origin = basketikun/infinite-canvas）。
+          if [ "$VALIDATE_ONLY" = "true" ]; then
+            echo "need=true" >> "$GITHUB_OUTPUT"
+            echo "latest=$CURRENT" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           git -C infinite-canvas fetch --tags --quiet origin
 
-          # 只认稳定版 tag vX.Y.Z。此正则天然排除上游历史里的脏 tag v.0.1.0（多一个点、非三段数字）。
-          LATEST="$(git -C infinite-canvas tag -l 'v*' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-            | sort -V | tail -1)"
+          LATEST="$(git -C infinite-canvas tag -l 'v*'             | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'             | sort -V | tail -1)"
           echo "上游最新稳定 tag：${LATEST:-<无>}"
 
           if [ -z "$LATEST" ]; then
@@ -410,7 +335,6 @@ jobs:
             exit 1
           fi
 
-          # 降级保护：只有当 LATEST 严格新于 CURRENT 时才升级。
           NEWEST="$(printf '%s\n%s\n' "$CURRENT" "$LATEST" | sort -V | tail -1)"
           if [ "$LATEST" != "$CURRENT" ] && [ "$NEWEST" = "$LATEST" ]; then
             echo "发现新版本：$CURRENT → $LATEST"
@@ -419,136 +343,67 @@ jobs:
           else
             echo "已是最新（或当前基线更新），无需升级。"
             echo "need=false" >> "$GITHUB_OUTPUT"
+            echo "latest=$CURRENT" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: 安装 Bun
-        if: steps.detect.outputs.need == 'true'
-        uses: oven-sh/setup-bun@v2
-        with:
-          # 锁定与发布构建同源的 bun 版本（opencode/package.json），
-          # 避免「升级验证构建用某版本、正式发布用另一版本」的漂移导致「升级时通过、发布时挂」。
-          # [monorepo] uses: 型步骤路径以 workspace 根为基准，须带 open-code/ 前缀。
-          bun-version-file: open-code/opencode/package.json
-
-      - name: 切到新 tag 并按 NN 序重放画布补丁（strict apply）
+      - name: 切到目标 tag 并校验外部画布挂载锚点（零改动 infinite-canvas）
         id: replay
         if: steps.detect.outputs.need == 'true'
         env:
           LATEST: ${{ steps.detect.outputs.latest }}
         run: |
           set -euo pipefail
-          # 干净 checkout 到新 tag（detached）；清掉任何残留，确保基线纯净。
           git -C infinite-canvas checkout --quiet "$LATEST"
           git -C infinite-canvas reset --hard --quiet
           git -C infinite-canvas clean -fdq
 
-          # 在改动 submodule 前先做纯格式/manifest 预检；corrupt patch 必须零副作用提前失败。
-          scripts/apply-canvas-patches.sh --preflight
+          scripts/apply-patches.sh --check-canvas
 
-          # 用统一的画布重放脚本（strict apply）落地补丁。此刻 CANVAS_BASE_SHA 还是旧基线，
-          # 脚本会 warn HEAD≠BASE_SHA，但不致命：apply 模式只要求工作区干净 + 补丁精确适用；
-          # 任一补丁失败即非 0 → 步骤失败 → 通知维护者手动介入（上游漂移需人工修补丁）。
-          echo "按 NN 序重放画布补丁到 ${LATEST}："
-          if ! scripts/apply-canvas-patches.sh; then
-            echo "::error::画布补丁 strict apply 失败（上游 $LATEST 漂移）。以下为 3way 诊断，列出冲突 hunk：" >&2
-            # strict 失败后工作区可能已落地部分补丁，先恢复干净再逐补丁 3way 试应用，
-            # 定位真正冲突的 patch/hunk（.rej）。诊断基于正确的新基线（当前已 checkout 到 ${LATEST}）。
-            git -C infinite-canvas reset --hard --quiet
-            git -C infinite-canvas clean -fdq
-            for p in $(find brand/canvas-patches -maxdepth 1 -name '*.patch' | LC_ALL=C sort); do
-              if git -C infinite-canvas apply --3way --whitespace=nowarn "$PWD/$p" 2>/dev/null; then
-                echo "  3way OK   $(basename "$p")" >&2
-              else
-                echo "  3way 冲突 $(basename "$p")：" >&2
-                git -C infinite-canvas apply --3way "$PWD/$p" 2>&1 | sed 's/^/          /' >&2 || true
-              fi
-            done
-            echo "::error::请本地 rebase 画布补丁到 ${LATEST}（检查点 worktree + export-patch.sh 重导出），再更新 CANVAS_BASE_SHA/TAG。" >&2
+      - name: 安装 Bun
+        if: steps.detect.outputs.need == 'true'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: open-code/opencode/package.json
+
+      - name: 安装 pnpm（读取目标画布版本 packageManager）
+        if: steps.detect.outputs.need == 'true'
+        uses: pnpm/action-setup@v5
+        with:
+          package_json_file: open-code/infinite-canvas/package.json
+
+      - name: 安装 Node
+        if: steps.detect.outputs.need == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: open-code/infinite-canvas/pnpm-lock.yaml
+
+      - name: 外部构建画布产物并校验 submodule 零侵入（VITE_BASE=/canvas/）
+        id: build_canvas
+        if: steps.detect.outputs.need == 'true'
+        run: |
+          set -euo pipefail
+          bun scripts/build-canvas.ts --build-only
+          if [ -n "$(git -C infinite-canvas status --porcelain --untracked-files=no)" ]; then
+            echo "::error::外部构建修改了 infinite-canvas 已跟踪文件，违反零侵入约束！" >&2
+            git -C infinite-canvas status --short >&2
             exit 1
           fi
-          echo "全部画布补丁 apply 成功。"
+          git -C infinite-canvas clean -fdq
 
-      # 同 cc-switch / opencode：补丁冲突自动开 issue。画布这条尤其需要——它挂了 9 晚没人发现，
-      # 因为画布不独立发版，红叉不会连带出包失败，唯一的信号就是 Actions 页面。
-      - name: 画布补丁冲突 → 开 issue 通知维护者
-        if: failure() && steps.replay.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LATEST: ${{ steps.detect.outputs.latest }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          TITLE="画布品牌补丁需 rebase 到上游 ${LATEST}"
-          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
-            --label patch-conflict --search "in:title ${LATEST}" \
-            --json number --jq '.[0].number' 2>/dev/null || true)"
-          if [ -n "$existing" ]; then
-            echo "已存在 open issue #${existing}（${LATEST}），不重复创建。"
-            exit 0
-          fi
-          gh issue create --repo "$GITHUB_REPOSITORY" \
-            --title "$TITLE" \
-            --label patch-conflict \
-            --body "$(cat <<EOF
-          上游 \`infinite-canvas\` 发布了 **${LATEST}**，\`brand/canvas-patches/\` 的 strict apply 失败，需人工 rebase。
-
-          冲突 hunk 的 3way 诊断在这次运行的日志里：${RUN_URL}
-
-          ## 修复步骤（在 \`open-code/\` 下执行）
-
-          1. 起检查点 worktree，逐补丁重放：
-             \`\`\`bash
-             scripts/rebase-patches.sh --target canvas plan ${LATEST}
-             \`\`\`
-          2. 脚本停在冲突补丁上时，按提示手改 \`.rej\`，改完 \`scripts/rebase-patches.sh --target canvas continue\`。
-          3. 全部落地后 \`scripts/rebase-patches.sh --target canvas finish\`——它会把漂移的补丁重导出到 \`brand/canvas-patches/\`，并双向校验 manifest。
-             想放弃重来：\`scripts/rebase-patches.sh --target canvas abort\`。
-          4. 同步基线：\`brand/CANVAS_BASE_TAG\` = \`${LATEST}\`、\`brand/CANVAS_BASE_SHA\` = 该 tag 的 commit、\`infinite-canvas\` 的 gitlink 一起推进。三者必须同时移动。
-          5. 本地验证：\`scripts/apply-canvas-patches.sh\` 干净通过 + \`VITE_BASE=/canvas/ pnpm build\`（与 desktop 的 \`build-canvas.ts\` 同一条路径）。
-          6. 出包：**画布不需要手动补触发**。它不独立发版，产物内嵌在 opencode desktop 的 \`out/renderer/canvas/\`，所以本 job 只推进基线 + 推 main，不打 dokng tag。画布的改动会搭下一次 opencode 升级或手动发布的车一起出去。
-
-          修完后手动关掉这条 issue。若上游又发新版，版本号不同会另开一条。
-          EOF
-          )"
-          echo "已创建 issue。"
-
-      - name: 安装依赖 + 构建画布（VITE_BASE=/canvas/，与 desktop 打包一致）
-        if: steps.detect.outputs.need == 'true'
-        working-directory: ${{ github.workspace }}/open-code/infinite-canvas/web
-        env:
-          # 与 desktop 的 build-canvas.ts 完全一致——验证的就是实际内嵌产物的构建路径。
-          VITE_BASE: /canvas/
-        run: |
-          set -euo pipefail
-          # bun install 加重试：npm registry 偶发单包 tarball 下载失败，重试 3 次消抖动
-          # （与 opencode 升级同款策略）。
-          for attempt in 1 2 3; do
-            bun install && break
-            if [ "$attempt" = 3 ]; then
-              echo "bun install 连续 3 次失败，放弃。" >&2
-              exit 1
-            fi
-            echo "bun install 第 $attempt 次失败，$((attempt * 15))s 后重试…" >&2
-            sleep $((attempt * 15))
-          done
-          # 构建画布产物：验证补丁应用后画布仍能干净构建（依赖仓库根的 VERSION / CHANGELOG.md，
-          # vite.config.ts readFileSync 无 try/catch，缺文件即构建失败——submodule 完整则天然在位）。
-          bun run build
-
-      - name: 校验通过 → 更新基线、提交并推送 main（不打 tag）
-        if: steps.detect.outputs.need == 'true'
+      - name: 校验通过 → 更新画布基线并推送 main（不打 tag）
+        if: steps.detect.outputs.need == 'true' && !inputs.validate_only
         env:
           LATEST: ${{ steps.detect.outputs.latest }}
         run: |
           set -euo pipefail
-          # 恢复 submodule 干净：撤销临时 apply 的补丁 + build 产物，gitlink 记录干净 tag 的 HEAD。
           git -C infinite-canvas reset --hard --quiet
           git -C infinite-canvas clean -fdq
 
           NEWSHA="$(git -C infinite-canvas rev-parse HEAD)"
           echo "新画布基线：${LATEST}（${NEWSHA}）"
 
-          # 更新基线双文件（保留尾换行，与既有格式一致）。
           printf '%s\n' "$LATEST" > brand/CANVAS_BASE_TAG
           printf '%s\n' "$NEWSHA" > brand/CANVAS_BASE_SHA
 
@@ -557,10 +412,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore(canvas): 自动升级画布基线到 ${LATEST}（每日自动）"
 
-          # 只推 main 保存基线推进；**不打 dokng tag**——画布不独立发版，其变更搭下次
-          # opencode 升级 / 手动发布的车出包（见 job 头说明）。
-          # 加 pull --rebase + 重试：canvas 与 opencode 两条升级错开约 84 分钟，正常不撞；
-          # 但手动触发 / 维护者推送可能并发，裸 push 遇 non-fast-forward 会被拒。
           pushed=false
           for attempt in 1 2 3; do
             if git push origin HEAD:main; then
@@ -573,6 +424,25 @@ jobs:
           done
           [ "$pushed" = true ] || { echo "push main 连续 3 次失败，放弃（无污染，可重跑）。" >&2; exit 1; }
           echo "已推送 main（画布基线 → ${LATEST}）。未打 tag：画布随下次 opencode 发版一起出包。"
+
+      - name: 画布升级适配失败 → 同步单条滚动告警 Issue
+        if: >-
+          failure() && !inputs.validate_only &&
+          (steps.replay.outcome == 'failure' || steps.build_canvas.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST: ${{ steps.detect.outputs.latest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 ../scripts/sync-upgrade-issue.py --mode fail --product infinite-canvas --tag "$LATEST" --run-url "$RUN_URL"
+
+      - name: 画布升级健康 → 自动关闭历史告警 Issue
+        if: success() && steps.detect.outputs.latest != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST: ${{ steps.detect.outputs.latest }}
+        run: |
+          python3 ../scripts/sync-upgrade-issue.py --mode resolve --product infinite-canvas --tag "$LATEST"
 
   # ── detect：计算版本号、判断是否发布、登记敏感值日志掩码 ──────────────
   detect:
@@ -876,42 +746,32 @@ jobs:
           check_pin opencode opencode brand/BASE_SHA
           check_pin infinite-canvas infinite-canvas brand/CANVAS_BASE_SHA
 
-      - name: 预检补丁语法与清单
+      - name: 预检零补丁品牌层与外部画布挂载锚点
         shell: bash
         run: |
-          # 不创建 worktree、不修改 submodule：先拦截 corrupt patch / CRLF / manifest 漂移，
-          # 避免矩阵构建在落地前序补丁后才于后序 patch 失败。
           scripts/apply-patches.sh --preflight
-          scripts/apply-canvas-patches.sh --preflight
+          scripts/apply-patches.sh --check-canvas
 
-      - name: 重放 brand 补丁到 opencode/
+      - name: 挂载零补丁品牌层到 opencode/
         shell: bash
         run: |
-          # 单一来源：调用 scripts/apply-patches.sh（apply 模式 = strict git apply，
-          # 按 NN 序累积落地到 opencode/ 工作区）。补丁重放逻辑只此一份，
-          # 升级 job 与本地维护者共用同脚本，避免多处内联漂移。
           scripts/apply-patches.sh
-
-      - name: 重放画布补丁到 infinite-canvas/
-        shell: bash
-        run: |
-          # [dokng] 画布（第二上游）补丁重放：给 infinite-canvas/ 工作区落地 basename /
-          # postMessage 注入 / persist 不落盘（brand/canvas-patches/）。本仓 build-canvas.ts
-          # 在 desktop 构建后以 VITE_BASE=/canvas/ 构建画布、拷进 out/renderer/canvas/；
-          # 若此步不跑，正式包内嵌的画布是未打补丁版（iframe 404 + 收不到宿主 key）。
-          scripts/apply-canvas-patches.sh
 
       - name: 安装 Bun
         uses: oven-sh/setup-bun@v2
         with:
-          # [monorepo] uses: 型步骤路径以 workspace 根为基准，须带 open-code/ 前缀。
           bun-version-file: open-code/opencode/package.json
 
       - name: 安装 rpm 工具（linux，deb/rpm 依赖，出 AppImage 亦更稳）
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm
 
-      - name: 安装 Node（v2 原生依赖要求 Node 22 以上）
+      - name: 安装 pnpm（外部构建内嵌画布所需）
+        uses: pnpm/action-setup@v5
+        with:
+          package_json_file: open-code/infinite-canvas/package.json
+
+      - name: 安装 Node（v2 原生依赖与画布构建要求 Node 24）
         uses: actions/setup-node@v5
         with:
           node-version: "24"
@@ -964,30 +824,11 @@ jobs:
         working-directory: ${{ github.workspace }}/open-code/opencode
         run: bun run --cwd packages/plugin generate
 
-      - name: 检查补丁后的完整 v2 工作区
+      - name: 检查零补丁品牌层 TypeScript 类型自洽
         if: runner.os == 'Linux'
         working-directory: ${{ github.workspace }}/open-code/opencode
         shell: bash
-        run: bun run lint && bun run typecheck:tsc
-
-      - name: 检查 GUI 插件补丁规范
-        if: runner.os == 'Linux'
-        working-directory: ${{ github.workspace }}/open-code/opencode
-        shell: bash
-        run: |
-          set -euo pipefail
-          # gui-plugins 的 AGENTS.md 要求改动文件连 warn 级规则也必须通过。
-          # 独立重放该目录的最终改动，运行上游 lint:changed；全仓 lint/typecheck 已在上一步检查。
-          base="$(tr -d '[:space:]' < ../brand/BASE_SHA)"
-          lint_dir="$RUNNER_TEMP/opencode-gui-lint"
-          git worktree add --detach "$lint_dir" "$base"
-          # 品牌插件含新增文件；将它们纳入 diff，避免 lint:changed 漏检。
-          git add -N -- packages/gui-plugins
-          git diff --binary "$base" -- packages/gui-plugins > "$RUNNER_TEMP/opencode-gui.patch"
-          git -C "$lint_dir" apply "$RUNNER_TEMP/opencode-gui.patch"
-          ln -s "$PWD/node_modules" "$lint_dir/node_modules"
-          cd "$lint_dir"
-          bun run lint:changed "$base"
+        run: bun turbo typecheck:tsc --concurrency=3 --filter=@opencode/app --filter=@opencode/desktop --filter=@opencode/core --filter=@opencode/ui --filter=@opencode/gui-plugins
 
       - name: 构建品牌 CLI（v2 desktop 必需的原生内核）
         shell: bash

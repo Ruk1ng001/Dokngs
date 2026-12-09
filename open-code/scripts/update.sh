@@ -194,7 +194,7 @@ main() {
     log "确认无误后提交：git commit brand/BASE_TAG brand/BASE_SHA opencode"
   else
     err "补丁在新基线 ${target_tag} 上无法干净重放（基线已更新、未回滚）。请先 rebase 补丁："
-    err "  scripts/rebase-patches.sh plan ${target_tag}"
+    err "  请检查 scripts/apply-brand.py 的锚点是否在新版本发生变化。"
     exit 1
   fi
 }

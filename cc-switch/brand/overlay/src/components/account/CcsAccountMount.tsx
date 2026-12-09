@@ -1,35 +1,35 @@
-// [ccs] 账户功能在 App.tsx 的唯一挂载点。
+// [ccs] 账户功能唯一前端挂载点（挂于 src/main.tsx，对 App.tsx / Sidebar.tsx / icons/extracted 零侵入）。
 //
-// 设计目标：把二开对上游 src/App.tsx 的侵入压缩到 2 行（1 个 import + 1 个 JSX 挂载），
-// 其余全部收敛在本 overlay 文件内，随上游升级零冲突：
-//   - CcsAccountMount：面板 Dialog 容器 + 自动弹出策略 + 托盘事件监听。
-//
-// 入口按钮不在本文件：上游 v4.0.0 删掉了顶栏工具条（齿轮按钮 + UpdateBadge 整条移除），
-// 改为侧栏导航 + 每屏 52px 的 AppPageHeader。账户入口随「设置」一起落到侧栏底栏，
-// 由补丁 04 在 Sidebar.tsx 的底栏加一个 NavItem 直接调 openAccountPanel()——
-// NavItem 是 Sidebar.tsx 的局部组件，拿不到也不必导出，故按钮不再由 overlay 提供。
-//
-// 面板开关状态用模块级微 store（useSyncExternalStore）承载，使按钮与挂载点无需共享
-// React 状态/Context，也让托盘事件、首启逻辑都能在组件外触发打开。
-//
-// 自动弹出策略（对齐 open-code 首启逻辑）：
-//   - 首次运行（localStorage 无标记）→ 弹出并落标记；
-//   - 非首次但本地没有任何已绑定的 newapi 渠道 → 弹出（引导绑定）；
-//   - 其余情况静默，不打扰常驻托盘使用。
-//
-// 托盘联动：Rust 侧补丁 06 在托盘「我的账户」点击后 emit("ccs-open-account")，
-// 此处监听并打开面板；动态 import("@tauri-apps/api/event") 避免加重 App 首屏。
-//
-// 深链接导入：Rust 侧 deeplink_account.rs 拦下 resource=account 的 ccswitch:// 链接后
-// emit("ccs-account-import")，由 useAccountImportDeeplink 直接完成绑定（无二次确认），
-// 并通过下面的 reloadSignal 让已挂载的面板重拉列表。
+// 职责：
+//   1. 模块加载期动态注册 icons.dokng 与 iconMetadata.dokng；
+//   2. 通过 MutationObserver + React Portal 将「账户」入口注入 Sidebar 底栏「设置」按钮之后
+//      （收起/展开两态自适应）；若未来上游移除 data-tour="nav-settings" 且不在设置子目录内，
+//      自动降级为左下角悬浮胶囊入口，确保升级永不阻断；
+//   3. 托管账户面板 Dialog + 首启/无渠道自动弹出 + 托盘 "ccs-open-account" 事件 + 深链导入。
 
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { UserCircle } from "lucide-react";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { HoverTip } from "@/components/ui/hover-tip";
+import { icons } from "@/icons/extracted";
+import { iconMetadata } from "@/icons/extracted/metadata";
 import { universalProvidersApi } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { AccountPanel } from "./AccountPanel";
 import { useAccountImportDeeplink } from "./useAccountImportDeeplink";
+
+const DOKNG_SVG = `<svg width="1em" height="1em" style="flex:none;line-height:1" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg"><title>Dokng</title><defs><linearGradient id="dokng-bg" x1="4" y1="2" x2="44" y2="46" gradientUnits="userSpaceOnUse"><stop stop-color="#f8fafc"/><stop offset=".5" stop-color="#eff6ff"/><stop offset="1" stop-color="#e0e7ff"/></linearGradient><linearGradient id="dokng-main" x1="10" y1="8" x2="38" y2="40" gradientUnits="userSpaceOnUse"><stop stop-color="#06b6d4"/><stop offset=".5" stop-color="#3b82f6"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient><linearGradient id="dokng-sheen" x1="8" y1="6" x2="40" y2="42" gradientUnits="userSpaceOnUse"><stop stop-color="#ffffff" stop-opacity=".92"/><stop offset=".5" stop-color="#ffffff" stop-opacity=".18"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient><radialGradient id="dokng-glow" cx="0.34" cy="0.28" r="0.8"><stop stop-color="#38bdf8" stop-opacity=".2"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient><filter id="dokng-soft" x="-35%" y="-35%" width="170%" height="170%"><feGaussianBlur stdDeviation=".8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><rect x="1.5" y="1.5" width="45" height="45" rx="14" fill="url(#dokng-bg)" stroke="#c7d2fe"/><rect x="1.5" y="1.5" width="45" height="45" rx="14" fill="url(#dokng-glow)"/><rect x="2.4" y="2.4" width="43.2" height="43.2" rx="13.1" fill="url(#dokng-sheen)" opacity=".55"/><rect x="2.8" y="2.8" width="42.4" height="42.4" rx="12.7" fill="none" stroke="#ffffff" stroke-opacity=".5" stroke-width=".75"/><circle cx="24" cy="24" r="17.6" fill="none" stroke="#e0e7ff" stroke-width=".85" stroke-dasharray="1.5 2.3"/><circle cx="24" cy="24" r="15.35" fill="none" stroke="#c7d2fe" stroke-width="1" opacity=".68"/><circle cx="24" cy="24" r="13.35" fill="none" stroke="#ddd6fe" stroke-width="1.1" opacity=".82"/><path d="M24 8.95 A15.05 15.05 0 0 1 38.05 17.05" fill="none" stroke="url(#dokng-main)" stroke-width="2.45" stroke-linecap="round" filter="url(#dokng-soft)"/><path d="M24 39.05 A15.05 15.05 0 0 1 9.95 30.95" fill="none" stroke="url(#dokng-main)" stroke-width="2.45" stroke-linecap="round" filter="url(#dokng-soft)"/><path d="M11.8 15 A15.05 15.05 0 0 1 17.7 9.2" fill="none" stroke="#67e8f9" stroke-width="1.1" stroke-linecap="round" opacity=".5"/><path d="M36.2 33 A15.05 15.05 0 0 1 30.3 38.8" fill="none" stroke="#c4b5fd" stroke-width="1.1" stroke-linecap="round" opacity=".5"/><g filter="url(#dokng-soft)"><circle cx="38.05" cy="17.05" r="2.35" fill="#06b6d4"/><circle cx="9.95" cy="30.95" r="2.35" fill="#8b5cf6"/></g><circle cx="38.05" cy="17.05" r="1" fill="#ecfeff"/><circle cx="9.95" cy="30.95" r="1" fill="#f5f3ff"/><circle cx="17.7" cy="9.2" r=".9" fill="#22d3ee" opacity=".65"/><circle cx="30.3" cy="38.8" r=".9" fill="#a78bfa" opacity=".65"/><path d="M17.2 21.5 C17.2 16 20 14 24 14 C28 14 30.8 16 30.8 21.5" fill="none" stroke="url(#dokng-main)" stroke-width="2.25" stroke-linecap="round"/><path d="M15.6 22 C13.1 22 13.4 26.6 15.3 27.8" fill="none" stroke="url(#dokng-main)" stroke-width="1.45" stroke-linecap="round" opacity=".4"/><path d="M32.4 22 C34.9 22 34.6 26.6 32.7 27.8" fill="none" stroke="url(#dokng-main)" stroke-width="1.45" stroke-linecap="round" opacity=".4"/><circle cx="20.2" cy="22.1" r="1.5" fill="#06b6d4"/><circle cx="20.2" cy="22.1" r=".52" fill="#ffffff" opacity=".75"/><circle cx="27.8" cy="22.1" r="1.5" fill="#8b5cf6"/><circle cx="27.8" cy="22.1" r=".52" fill="#ffffff" opacity=".75"/><ellipse cx="24" cy="28" rx="3.25" ry="2.4" fill="url(#dokng-main)"/><ellipse cx="24" cy="27.35" rx="1.35" ry=".6" fill="#ffffff" opacity=".65"/><circle cx="14.8" cy="12.4" r=".7" fill="#22d3ee" opacity=".55"/><circle cx="33.2" cy="35.6" r=".7" fill="#a78bfa" opacity=".55"/><path d="M9 24h1.8M37.2 24h1.8" stroke="#93c5fd" stroke-width=".8" stroke-linecap="round" opacity=".35"/></svg>`;
+
+icons.dokng = DOKNG_SVG;
+iconMetadata.dokng = {
+  name: "dokng",
+  displayName: "Dokng",
+  category: "ai-provider",
+  keywords: ["dokng", "gateway", "relay", "claude", "codex", "gemini"],
+  defaultColor: "#3b82f6",
+};
 
 // ── 模块级微 store：面板开关 ─────────────────────────────────
 let panelOpen = false;
@@ -62,12 +62,9 @@ function usePanelOpen(): boolean {
 }
 
 // ── 模块级微 store：列表刷新令牌 ─────────────────────────────
-// 深链接导入在面板组件之外完成绑定（事件可能在面板从未挂载时到达），需要一条通道通知
-// 已挂载的 AccountPanel 重拉列表。单调递增的计数当作 useEffect 依赖即可，无需事件总线。
 let reloadToken = 0;
 const reloadListeners = new Set<() => void>();
 
-/** [ccs] 通知账户面板重新加载渠道列表。 */
 function bumpReloadToken(): void {
   reloadToken += 1;
   reloadListeners.forEach((l) => l());
@@ -88,24 +85,146 @@ function useReloadToken(): number {
   );
 }
 
-// 首启标记：出现过账户面板即落盘，此后仅在「无已绑定渠道」时才自动弹出。
 const FIRST_RUN_KEY = "ccs-account-panel-seen";
 
-/** [ccs] 账户面板挂载点：Dialog 容器 + 自动弹出策略 + 托盘事件监听。 */
+type PortalState =
+  | { kind: "none" }
+  | { kind: "sidebar"; host: HTMLElement; collapsed: boolean }
+  | { kind: "fallback" };
+
+function SidebarAccountPortal({ label }: { label: string }) {
+  const [portalState, setPortalState] = useState<PortalState>({ kind: "none" });
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    let slotEl: HTMLSpanElement | null = null;
+
+    const ensureSlot = (): HTMLSpanElement => {
+      if (!slotEl) {
+        slotEl = document.createElement("span");
+        slotEl.setAttribute("data-ccs-account-slot", "true");
+        slotEl.style.display = "contents";
+      }
+      return slotEl;
+    };
+
+    const sync = () => {
+      const settingsBtn = document.querySelector<HTMLElement>(
+        '[data-tour="nav-settings"]',
+      );
+      if (settingsBtn && settingsBtn.parentElement) {
+        const host = ensureSlot();
+        if (settingsBtn.nextElementSibling !== host) {
+          settingsBtn.after(host);
+        }
+        const collapsed =
+          settingsBtn.classList.contains("w-rail-item") ||
+          settingsBtn.parentElement.classList.contains("flex-col");
+        setPortalState((prev) =>
+          prev.kind === "sidebar" &&
+          prev.host === host &&
+          prev.collapsed === collapsed
+            ? prev
+            : { kind: "sidebar", host, collapsed },
+        );
+        return;
+      }
+
+      if (slotEl?.isConnected) {
+        slotEl.remove();
+      }
+
+      const hasNav = Boolean(document.querySelector("nav"));
+      const inSettings = Boolean(
+        document.querySelector('nav [role="group"]:not([data-tour="apps"])'),
+      );
+      const nextKind = hasNav && !inSettings ? "fallback" : "none";
+      setPortalState((prev) =>
+        prev.kind === nextKind ? prev : { kind: nextKind },
+      );
+    };
+
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class", "data-tour"],
+    });
+
+    return () => {
+      observer.disconnect();
+      slotEl?.remove();
+    };
+  }, []);
+
+  if (portalState.kind === "sidebar") {
+    if (portalState.collapsed) {
+      return createPortal(
+        <HoverTip content={label} side="right" disableHoverableContent>
+          <button
+            type="button"
+            onClick={openAccountPanel}
+            aria-label={label}
+            className="mx-auto flex h-8 w-rail-item shrink-0 items-center justify-center rounded-control transition-colors hover:bg-subtle"
+          >
+            <span aria-hidden="true" className="relative flex shrink-0 text-fg-2">
+              <UserCircle className="h-5 w-5" />
+            </span>
+          </button>
+        </HoverTip>,
+        portalState.host,
+      );
+    }
+
+    return createPortal(
+      <button
+        type="button"
+        onClick={openAccountPanel}
+        className={cn(
+          "flex h-nav-row min-w-0 flex-auto shrink items-center gap-2 rounded-control px-2 text-start transition-colors hover:bg-subtle",
+        )}
+      >
+        <span aria-hidden="true" className="relative flex shrink-0 text-fg-2">
+          <UserCircle className="h-[18px] w-[18px]" />
+        </span>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+      </button>,
+      portalState.host,
+    );
+  }
+
+  if (portalState.kind === "fallback") {
+    return (
+      <button
+        type="button"
+        onClick={openAccountPanel}
+        aria-label={label}
+        className="fixed bottom-3 start-3 z-40 flex h-8 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-body text-fg-1 shadow-v7-sm transition-colors hover:bg-subtle"
+      >
+        <UserCircle className="h-4 w-4 text-fg-2" />
+        <span>{label}</span>
+      </button>
+    );
+  }
+
+  return null;
+}
+
+/** [ccs] 账户面板挂载点：侧栏入口注入 + Dialog 容器 + 自动弹出策略 + 托盘事件监听。 */
 export function CcsAccountMount() {
   const { t } = useTranslation();
   const open = usePanelOpen();
   const reload = useReloadToken();
+  const accountLabel = t("account.title", { defaultValue: "账户" });
 
-  // [ccs] new-api「导入到 Dokng 桌面端」深链接：收到即绑定，并打开面板展示结果。
-  // 回调用 useCallback 固化：hook 的 effect 以它们为依赖，每次渲染换新函数会反复重挂监听。
   useAccountImportDeeplink({
     onOpenPanel: useCallback(() => setPanelOpen(true), []),
     onBound: useCallback(() => bumpReloadToken(), []),
     t,
   });
 
-  // 自动弹出：首次运行，或没有任何已绑定的 newapi 渠道时。
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -113,14 +232,13 @@ export function CcsAccountMount() {
       try {
         seen = window.localStorage.getItem(FIRST_RUN_KEY) === "1";
       } catch {
-        // localStorage 不可用时按「已见过」处理，避免每次启动都弹。
         seen = true;
       }
       if (!seen) {
         try {
           window.localStorage.setItem(FIRST_RUN_KEY, "1");
         } catch {
-          // 写失败无妨：下次会再按首启弹一次，不影响功能。
+          // 忽略写失败
         }
         if (!cancelled) setPanelOpen(true);
         return;
@@ -132,7 +250,7 @@ export function CcsAccountMount() {
         );
         if (!cancelled && !hasKey) setPanelOpen(true);
       } catch {
-        // 渠道列表查询失败：静默，不因后端异常打扰用户。
+        // 静默兜底
       }
     })();
     return () => {
@@ -140,7 +258,6 @@ export function CcsAccountMount() {
     };
   }, []);
 
-  // 托盘「我的账户」事件（Rust 侧补丁 06 emit）。带 active 守卫防 async import 期间卸载竞态。
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let active = true;
@@ -162,17 +279,16 @@ export function CcsAccountMount() {
   }, []);
 
   return (
-    // 位置/尺寸：上游 v4.0.0 去掉了盖在 Dialog 之上的固定顶栏（改为每屏 52px 的
-    // AppPageHeader，在 overlay 之下），故直接用 Dialog 默认的整窗居中，不再按顶栏高度
-    // 偏移。高度 680 兜底、max-h 扣掉上下边距，放不下时由面板内部 key 列表滚动区消化。
-    // p-0 去掉默认内边距（面板各区自带 px-6）。
-    <Dialog open={open} onOpenChange={setPanelOpen}>
-      <DialogContent className="w-[640px] max-w-[calc(100vw-2rem)] h-[680px] max-h-[calc(100vh-2rem)] p-0 gap-0 overflow-hidden">
-        <AccountPanel
-          onClose={() => setPanelOpen(false)}
-          reloadToken={reload}
-        />
-      </DialogContent>
-    </Dialog>
+    <>
+      <SidebarAccountPortal label={accountLabel} />
+      <Dialog open={open} onOpenChange={setPanelOpen}>
+        <DialogContent className="w-[640px] max-w-[calc(100vw-2rem)] h-[680px] max-h-[calc(100vh-2rem)] p-0 gap-0 overflow-hidden">
+          <AccountPanel
+            onClose={() => setPanelOpen(false)}
+            reloadToken={reload}
+          />
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

@@ -226,6 +226,32 @@ class AtomicUpgradeTests(unittest.TestCase):
         self.exercise_lost_ack_and_failed_probe(advance_main=True)
 
 
+    def publish_tag_only(self, product="cc-switch"):
+        return subprocess.run(
+            [sys.executable, str(HERE / "push-upgrade.py"), "--tag-only", product, "--retry-delay", "0"],
+            cwd=self.work, capture_output=True, text=True,
+        )
+
+    def test_tag_only_creates_initial_tag_and_skips_when_already_tagged(self):
+        first = self.publish_tag_only("cc-switch")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(self.run_git(self.remote, "rev-parse", "refs/tags/v1.2.3-ccs.1"), self.initial)
+
+        second = self.publish_tag_only("cc-switch")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(self.run_git(self.remote, "tag", "--list"), "v1.2.3-ccs.1")
+
+    def test_tag_only_allows_other_product_advance_and_rejects_same_product_drift(self):
+        concurrent = self.advance_remote("cc-switch/brand/other.json")
+        res = self.publish_tag_only("open-code")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.run_git(self.remote, "rev-parse", "refs/tags/v1.2.3-dokng.1"), concurrent)
+
+        bad = self.publish_tag_only("cc-switch")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertNotIn("v1.2.3-ccs.1", self.run_git(self.remote, "tag", "--list"))
+
+
 class VersionGuardTests(unittest.TestCase):
     def test_numeric_version_order_and_same_version_retry(self):
         for candidate in ("v2.3.0-dokng.10", "v2.3.1-dokng.1"):

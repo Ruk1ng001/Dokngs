@@ -3,6 +3,9 @@
 
 Only changes to another product may be rebased into the validated commit. A
 rejected tag therefore never leaves main advanced without a release trigger.
+
+With --tag-only, publishes the initial release tag (<BASE_TAG>-<suffix>.1) on
+an already-pushed main baseline when no release tag exists yet for BASE_TAG.
 """
 
 import argparse
@@ -36,14 +39,32 @@ def other_product_path(path, product):
     return False
 
 
-def next_tag(product):
+def read_base_tag(product):
     base = Path(product, "brand", "BASE_TAG").read_text().strip()
     if not re.fullmatch(r"v\d+\.\d+\.\d+", base):
         raise RuntimeError(f"Invalid {product} base tag: {base!r}")
+    return base
+
+
+def next_tag(product):
+    base = read_base_tag(product)
     prefix = f"{base}-{PRODUCTS[product]}."
     tags = git("tag", "--list", prefix + "*").stdout.splitlines()
     numbers = [int(tag[len(prefix):]) for tag in tags if tag[len(prefix):].isdigit()]
     return prefix + str(max(numbers, default=0) + 1)
+
+
+def remote_tags_for_base(product, base):
+    prefix = f"{base}-{PRODUCTS[product]}."
+    out = git("ls-remote", "--tags", "--refs", "origin", f"refs/tags/{prefix}*").stdout
+    tags = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].startswith("refs/tags/"):
+            name = parts[1][len("refs/tags/"):]
+            if name.startswith(prefix) and name[len(prefix):].isdigit():
+                tags.append(name)
+    return tags
 
 
 def fetch_main():
@@ -63,6 +84,71 @@ def published(tag, commit):
         return True
     fetch_main()
     return git("merge-base", "--is-ancestor", commit, "origin/main", check=False).returncode == 0
+
+
+def push_tag_only(product, attempts=3, delay=5):
+    root = git("rev-parse", "--show-toplevel").stdout.strip()
+    os.chdir(root)
+    if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
+        raise RuntimeError("Tag-only publication requires a clean tracked worktree")
+    validated = git("rev-parse", "HEAD").stdout.strip()
+    base = read_base_tag(product)
+    pending = None
+
+    for attempt in range(1, attempts + 1):
+        tag = None
+        commit = None
+        completed = False
+        try:
+            if pending is not None:
+                tag, commit = pending
+                if published(tag, commit):
+                    completed = True
+                    print(f"Published {tag} on {commit} (tag-only)")
+                    return tag
+                pending = None
+                tag = None
+                commit = None
+
+            fetch_main()
+            git("fetch", "--quiet", "--tags", "origin")
+            existing = remote_tags_for_base(product, base)
+            if existing:
+                print(f"Release tag already exists for {base} ({existing[-1]}); skipping tag-only")
+                return existing[-1]
+
+            remote = git("rev-parse", "origin/main").stdout.strip()
+            if remote != validated:
+                if git("merge-base", "--is-ancestor", validated, remote, check=False).returncode:
+                    raise RuntimeError("Remote main was rewritten; validate the baseline again")
+                changed = git("diff", "--name-only", "-z", validated, remote).stdout.split("\0")
+                unsafe = [path for path in changed if path and not other_product_path(path, product)]
+                if unsafe:
+                    raise RuntimeError("Remote main changed validated inputs; rerun validation: " + ", ".join(unsafe))
+            commit = remote
+            tag = next_tag(product)
+            git("tag", tag, commit)
+            pending = (tag, commit)
+            result = git("push", "origin", f"refs/tags/{tag}:refs/tags/{tag}", check=False)
+            if result.returncode == 0 or published(tag, commit):
+                completed = True
+                print(f"Published {tag} on {commit} (tag-only)")
+                return tag
+            pending = None
+            print(f"Tag-only push attempt {attempt}/{attempts} rejected", file=sys.stderr)
+        except subprocess.CalledProcessError as error:
+            print(f"Git {error.cmd[1]} failed on attempt {attempt}/{attempts}", file=sys.stderr)
+        finally:
+            if tag and commit and not completed:
+                current = git("rev-parse", "--verify", f"refs/tags/{tag}", check=False)
+                if current.returncode == 0 and current.stdout.strip() == commit:
+                    git("tag", "--delete", tag)
+        if attempt < attempts:
+            time.sleep(delay * attempt)
+
+    if pending is not None:
+        raise RuntimeError(f"Could not confirm tag-only publication of {pending[0]}")
+    raise RuntimeError("Tag-only publication failed; rerun after resolving the push failure")
 
 
 def push_upgrade(product, attempts=3, delay=5):
@@ -132,13 +218,17 @@ def push_upgrade(product, attempts=3, delay=5):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("product", choices=PRODUCTS)
+    parser.add_argument("--tag-only", action="store_true", help="Tag current main baseline if no release tag exists for BASE_TAG")
     parser.add_argument("--attempts", type=int, default=3)
     parser.add_argument("--retry-delay", type=float, default=5)
     args = parser.parse_args()
     if args.attempts < 1 or args.retry_delay < 0:
         parser.error("attempts must be positive and retry delay nonnegative")
     try:
-        push_upgrade(args.product, args.attempts, args.retry_delay)
+        if args.tag_only:
+            push_tag_only(args.product, args.attempts, args.retry_delay)
+        else:
+            push_upgrade(args.product, args.attempts, args.retry_delay)
     except (RuntimeError, subprocess.CalledProcessError) as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1

@@ -111,15 +111,15 @@ scripts/export-patch.sh canvas 02-embed-ui --base-worktree .tmp-canvas-patch -- 
 ```sh
 # 零副作用快速预检：manifest 集合与文件集、LF 行尾、unified diff 语法（可捕获 corrupt patch）
 scripts/apply-patches.sh --preflight
-scripts/apply-canvas-patches.sh --preflight
+scripts/apply-patches.sh --check-canvas --preflight
 
 # 从锁定基线在临时 worktree strict 累积重放，与 Release CI 完全一致
 scripts/apply-patches.sh --check
-scripts/apply-canvas-patches.sh --check
+scripts/apply-patches.sh --check-canvas --check
 
 # 仅用于诊断上游漂移；即使成功，也不代表 strict 发布路径可通过
 scripts/apply-patches.sh --check-3way
-scripts/apply-canvas-patches.sh --check-3way
+scripts/apply-patches.sh --check-canvas --check-3way
 ```
 
 `--preflight` 除补丁语法外还做两类机器校验：
