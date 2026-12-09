@@ -18,10 +18,6 @@
 
 import { providersApi, universalProvidersApi } from "@/lib/api";
 import { accountApi } from "@/lib/api/account";
-import {
-  createUniversalProviderFromPreset,
-  findPresetByType,
-} from "@/config/universalProviderPresets";
 import { generateUUID } from "@/utils/uuid";
 import type { Provider, UniversalProvider, VisibleApps } from "@/types";
 import type { AppId } from "@/lib/api/types";
@@ -378,11 +374,6 @@ export async function bindAccount({
   name,
   targetApps,
 }: BindAccountArgs): Promise<BindAccountResult> {
-  const preset = findPresetByType("newapi");
-  if (!preset) {
-    throw new Error("缺少 NewAPI 预设，无法绑定账户");
-  }
-
   const trimmedBaseUrl = baseUrl.trim().replace(/\/+$/, "");
   const trimmedApiKey = apiKey.trim();
 
@@ -401,19 +392,33 @@ export async function bindAccount({
     }
   }
 
-  const provider = createUniversalProviderFromPreset(
-    preset,
-    generateUUID(),
-    trimmedBaseUrl,
-    trimmedApiKey,
-    // 明确传入空字符串也会被 upstream 工厂的 `customName || preset.name` 变回 NewAPI，
-    // 因此创建后再覆盖 name，确保 profile 暂时失败时也不把预设名当成真实 key 名。
-    resolvedName || undefined,
-  );
-  provider.name = resolvedName || "";
-  // 覆盖为 Dokng 品牌：官网指向自建站点、图标用 Dokng logo。
-  provider.websiteUrl = DOKNG_WEBSITE_URL;
-  provider.icon = DOKNG_ICON;
+  const provider: UniversalProvider = {
+    id: generateUUID(),
+    name: resolvedName || "",
+    providerType: "newapi",
+    apps: { claude: true, codex: true, gemini: true },
+    baseUrl: trimmedBaseUrl,
+    apiKey: trimmedApiKey,
+    models: {
+      claude: {
+        model: MODELS.claude,
+        haikuModel: MODELS.claudeHaiku,
+        sonnetModel: MODELS.claudeSonnet,
+        opusModel: MODELS.claudeOpus,
+      },
+      codex: {
+        model: MODELS.codex,
+        reasoningEffort: MODELS.codexEffort,
+      },
+      gemini: {
+        model: MODELS.gemini,
+      },
+    },
+    websiteUrl: DOKNG_WEBSITE_URL,
+    icon: DOKNG_ICON,
+    iconColor: "#3b82f6",
+    createdAt: Date.now(),
+  };
 
   const ok = await universalProvidersApi.upsert(provider);
   if (!ok) {

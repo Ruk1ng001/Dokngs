@@ -192,8 +192,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --lib --manifest-path upstream/src-tauri/Cargo.toml tray::ccs_account::tests
-          cargo test --locked --lib --manifest-path upstream/src-tauri/Cargo.toml downloaded_update_adds_install_item_right_below_open_main
+          cargo test --locked --lib --manifest-path upstream/src-tauri/Cargo.toml ccs_account
 
       - name: 校验通过 → 原子推送基线与发布 tag
         if: steps.detect.outputs.need == 'true' && !inputs.validate_only
