@@ -43,9 +43,8 @@
 //     真正要防的是反方向：baseUrl 若可注入，任意页面就能在用户机器上装一条指向自己
 //     服务器的配置，此后该 CLI 的全部请求（含代码与对话内容）都过那台机器。
 
-use once_cell::sync::Lazy;
 use serde::Serialize;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
 use url::Url;
@@ -84,10 +83,10 @@ const ACCOUNT_ERROR_EVENT: &str = "ccs-account-import-error";
 const DEDUP_WINDOW: Duration = Duration::from_secs(3);
 
 /// 待前端领取的导入请求。emit 与它是双轨：谁先到都算，取走即清空。
-static PENDING: Lazy<Mutex<Option<AccountImportRequest>>> = Lazy::new(|| Mutex::new(None));
+static PENDING: LazyLock<Mutex<Option<AccountImportRequest>>> = LazyLock::new(|| Mutex::new(None));
 
 /// 最近一次已投递的 (apiKey, 时刻)，用于 DEDUP_WINDOW 内去重。
-static LAST_DELIVERED: Lazy<Mutex<Option<(String, Instant)>>> = Lazy::new(|| Mutex::new(None));
+static LAST_DELIVERED: LazyLock<Mutex<Option<(String, Instant)>>> = LazyLock::new(|| Mutex::new(None));
 
 /// 该 key 是否属于窗口内的重复投递；不是则记录本次并返回 false。
 ///
